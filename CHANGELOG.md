@@ -25,7 +25,7 @@ What changed in each Postguy release, newest first. Add to **Unreleased** as you
 - OpenAPI sync keeps a request on its path when only its operationId moved elsewhere, creates the new endpoint, and keeps path values typed into a moved URL.
 - Pasting a GraphQL cURL command keeps variables given as a string, and a body with `extensions` stays JSON instead of losing them.
 - Restoring an edit from change history no longer brings back examples or flow links you removed since.
-- Activity's Load older no longer skips entries that happened in the same millisecond.
+- Activity's Load older no longer skips entries that happened in the same millisecond, and such entries keep the order they happened in.
 - Copy as cURL keeps `;` in form values and file paths; Copy as fetch keeps integers too big for JavaScript.
 - Release notes keep `##` lines inside code blocks.
 

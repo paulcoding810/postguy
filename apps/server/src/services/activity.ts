@@ -14,6 +14,7 @@ const CHANGE_WHO: Record<string, ActivityActor> = { app: 'you', api: 'api', mcp:
 export function listActivity(db: Db, query: z.output<typeof ActivityQuery>): { items: ActivityItem[]; next: number | null } {
   const limit = query.limit;
   const items = collect(db, query, { before: query.before ?? Number.MAX_SAFE_INTEGER, limit });
+  // Stable: entries from the same millisecond stay in the order each source wrote them, newest first.
   items.sort((a, b) => b.at - a.at);
   let page = items.slice(0, limit);
   const more = items.length > limit || page.length === limit;
@@ -40,7 +41,7 @@ function collect(db: Db, query: z.output<typeof ActivityQuery>, window: { before
       .select()
       .from(requestHistory)
       .where(and(time(requestHistory.createdAt), who, q ? sql`${requestHistory.url} LIKE ${q} ESCAPE '\\'` : undefined))
-      .orderBy(desc(requestHistory.createdAt))
+      .orderBy(desc(requestHistory.createdAt), desc(sql`request_history.rowid`))
       .limit(limit)
       .all();
     for (const h of rows)
@@ -65,7 +66,7 @@ function collect(db: Db, query: z.output<typeof ActivityQuery>, window: { before
       .select()
       .from(changeLog)
       .where(and(time(changeLog.updatedAt), sources ? inArray(changeLog.source, sources) : undefined, q ? like(changeLog.label, q) : undefined))
-      .orderBy(desc(changeLog.updatedAt))
+      .orderBy(desc(changeLog.updatedAt), desc(sql`change_log.rowid`))
       .limit(limit)
       .all();
     const rootIds = [...new Set(rows.map((r) => r.rootId))];
@@ -81,7 +82,7 @@ function collect(db: Db, query: z.output<typeof ActivityQuery>, window: { before
       .from(flowExecutions)
       .innerJoin(flows, eq(flows.id, flowExecutions.flowId))
       .where(and(time(flowExecutions.startedAt), who, q ? like(flows.name, q) : undefined))
-      .orderBy(desc(flowExecutions.startedAt))
+      .orderBy(desc(flowExecutions.startedAt), desc(sql`flow_executions.rowid`))
       .limit(limit)
       .all();
     const counts = new Map<string, { passed: number; failed: number; total: number }>();
