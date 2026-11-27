@@ -5,6 +5,7 @@ What changed in each Postguy release, newest first. Add to **Unreleased** as you
 ## Unreleased
 
 ### Added
+- Claude can edit a request's pre-request and post-response scripts, try scripts in `send_request` without saving them, and sees script logs in the reply.
 - Claude can upload files in form-data and binary bodies, only from an **Upload folder** you choose in Settings → Claude.
 - Variables that look like credentials (password, token, API key) but aren't marked secret get a **Mark secret** badge, and Claude is warned when it stores one as plain text.
 - Settings → Claude → **Must name the environment** (on by default): Claude's sends and environment writes have to name the environment, so switching the active one never redirects it.

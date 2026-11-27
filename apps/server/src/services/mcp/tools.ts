@@ -37,6 +37,7 @@ tell the user what you deleted.`;
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
 const MAX_DELETE_REQUESTS = 50;
+const MAX_LOG_LINES = 200;
 const MAX_MOVE = 50;
 /** Requests checked for changed auth, host and variables in one move. */
 const MAX_NOTED = 500;
@@ -63,6 +64,10 @@ const RequestFields = {
       file: z.string().optional().describe('Binary mode: path of the file to send, inside the upload folder'),
     })
     .optional(),
+  scripts: z
+    .object({ pre: z.string().optional(), post: z.string().optional() })
+    .optional()
+    .describe('Pre-request and post-response scripts (Postman pm.* API); a script left out stays as it is. Secrets read in scripts are ••••••.'),
 };
 type BodyMode = 'none' | 'json' | 'text' | 'urlencoded' | 'form' | 'binary';
 type RequestPatch = {
@@ -72,12 +77,13 @@ type RequestPatch = {
   headers?: Record<string, string>;
   params?: Record<string, string>;
   body?: { mode: BodyMode; raw?: string; form?: Record<string, string>; files?: Record<string, string>; file?: string };
+  scripts?: { pre?: string; post?: string };
 };
 
 /** A file path as Claude gave it, made absolute against the upload folder when relative. */
 const inFolder = (path: string, folder: string | null) => (folder && !isAbsolute(path) ? resolve(folder, path) : path);
 
-function toPatch(p: RequestPatch, folder: string | null = null) {
+function toPatch(p: RequestPatch, folder: string | null = null, current?: { pre: string; post: string }) {
   const b = p.body;
   const form = b && [...(kvs(b.form) ?? []), ...Object.entries(b.files ?? {}).map(([key, path]) => ({ id: newId(8), key, value: '', enabled: true, type: 'file' as const, src: inFolder(path, folder) }))];
   return {
@@ -86,6 +92,7 @@ function toPatch(p: RequestPatch, folder: string | null = null) {
     ...(p.url !== undefined && { url: p.url }),
     ...(p.headers && { headers: kvs(p.headers) }),
     ...(p.params && { params: kvs(p.params) }),
+    ...(p.scripts && { scripts: { pre: p.scripts.pre ?? current?.pre ?? '', post: p.scripts.post ?? current?.post ?? '' } }),
     ...(b && {
       body: {
         mode: b.mode,
@@ -234,14 +241,14 @@ export function createMcpServer(db: Db): McpServer {
   tool(
     'send_request',
     'send',
-    'Sends a saved request (optionally with changes) or a new one, and returns the response. Uses the given or active environment.',
+    'Sends a saved request (optionally with changes) or a new one, and returns the response, test results and script logs. Uses the given or active environment.',
     { requestId: z.string().optional(), ...RequestFields, environment: z.string().optional().describe('Name or id. Defaults to the active one unless the user requires it to be named') },
     async ({ requestId, environment, ...patch }) => {
       const env = environmentForAction(db, environment);
       const saved = requestId ? getRequest(db, requestId) : null;
       if (!saved && !patch.url) throw new HttpError(400, 'Give a requestId, or a url for a new request', 'bad_request');
       const base = saved ?? { name: patch.name ?? 'Claude request', method: 'GET', url: '', collectionId: null };
-      const def = RequestDefinition.parse({ ...base, ...toPatch(patch, getMcpSettings(db).uploadFolder) });
+      const def = RequestDefinition.parse({ ...base, ...toPatch(patch, getMcpSettings(db).uploadFolder, saved?.scripts) });
       const res = await send(
         db,
         { requestId: saved?.id, collectionId: saved?.collectionId ?? null, environmentId: env?.id ?? null, request: def },
@@ -261,6 +268,7 @@ export function createMcpServer(db: Db): McpServer {
           unresolved: res.unresolved,
           tests: res.scripts.flatMap((s) => s.assertions.map((a) => ({ ok: a.ok, name: a.message, source: s.source }))),
           scriptErrors: res.scripts.filter((s) => s.error).map((s) => `${s.source}: ${s.error}`),
+          logs: res.scripts.flatMap((s) => s.logs.map((l) => `${s.source} ${s.phase}${l.level === 'info' ? '' : ` ${l.level}`}: ${l.message}`)).slice(0, MAX_LOG_LINES),
         },
         hidden,
       );
@@ -297,7 +305,7 @@ export function createMcpServer(db: Db): McpServer {
 
   tool('update_request', 'edit', 'Changes a saved request. Only the given fields change; headers and params replace the existing ones.', { id: z.string(), ...RequestFields }, ({ id, ...patch }) => {
     const env = environmentFor(db);
-    const r = updateRequest(db, id, toPatch(patch, getMcpSettings(db).uploadFolder));
+    const r = updateRequest(db, id, toPatch(patch, getMcpSettings(db).uploadFolder, getRequest(db, id).scripts));
     return mask(r, hiddenSecrets(db, env));
   });
 

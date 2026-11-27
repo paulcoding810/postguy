@@ -48,6 +48,10 @@ A request that would carry a secret is refused unless its host is one your saved
 
 **Must name the environment** is on by default: `send_request`, `run_flow` and `set_variable` on an environment only work when Claude names the environment. Switching the active environment in Postguy then never redirects a Claude session that's already working. Turn it off to let Claude fall back to the active environment.
 
+## Scripts
+
+Claude reads a request's scripts with `get_request`. With **Edit** it changes them through `update_request` (`scripts: { pre, post }`; a script it leaves out stays as it is). `send_request` also takes scripts to try once without saving them. The reply has the test results, script errors and `console.log` output, with secrets masked. Scripts Claude runs see secret values as `••••••`.
+
 ## Uploading files
 
 `send_request` can send form-data bodies with file fields (`files`) and binary bodies (`file`), but only files inside the **Upload folder** you choose in **Settings → Claude**. Paths are checked after symlinks are followed, and relative paths are read from that folder. With no folder chosen, Claude can't upload anything.

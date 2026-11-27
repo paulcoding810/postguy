@@ -537,6 +537,32 @@ describe('Claude (MCP) environments', () => {
   });
 });
 
+describe('Claude (MCP) scripts', () => {
+  it('edits one script without touching the other, and returns script logs with secrets masked', async () => {
+    await allow({ enabled: true, read: true, send: true, edit: true });
+    await h.call('PATCH', `/requests/${ids.echo}`, { scripts: { pre: `console.log('pre ran')`, post: '' } });
+    const post = `console.log('status', pm.response.code, pm.environment.get('apiKey')); pm.test('ok', () => pm.response.to.have.status(200));`;
+    const updated = await tool('update_request', { id: ids.echo, scripts: { post } });
+    expect(updated.value.scripts).toEqual({ pre: `console.log('pre ran')`, post });
+    const res = (await tool('send_request', { requestId: ids.echo })).value;
+    expect(res.tests).toEqual([{ ok: true, name: 'ok', source: 'request' }]);
+    expect(res.logs).toEqual(['request pre: pre ran', 'request post: status 200 ••••••']);
+    expect(JSON.stringify(res)).not.toContain(SECRET);
+  });
+
+  it('runs scripts given to send_request without saving them', async () => {
+    await allow({ enabled: true, read: true, send: true });
+    const res = (await tool('send_request', { requestId: ids.echo, scripts: { post: `pm.test('tried', () => {})` } })).value;
+    expect(res.tests.map((t: any) => t.name)).toEqual(['tried']);
+    expect((await h.call('GET', `/requests/${ids.echo}`)).body.scripts.post).toBe('');
+  });
+
+  it('needs Edit to save scripts', async () => {
+    await allow({ enabled: true, read: true, send: true });
+    expect((await tool('update_request', { id: ids.echo, scripts: { pre: 'x' } })).error).toMatch(/does not allow Claude to change/);
+  });
+});
+
 describe('Claude (MCP) file uploads', () => {
   let dir: string;
   let outside: string;
