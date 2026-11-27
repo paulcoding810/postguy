@@ -422,7 +422,7 @@ function FolderNode({
               <RequestRow key={r.id} request={r} folder={node} depth={depth + 1} actions={actions} />
             ))}
           {node.children.length === 0 && node.requests.length === 0 && (
-            <div style={{ paddingLeft: 30 + depth * 12 }} className="py-1 text-xs text-muted-foreground">
+            <div style={{ paddingLeft: 54 + depth * 12 }} className="py-1 text-xs text-muted-foreground">
               Empty.{' '}
               <button type="button" className="text-primary hover:underline" onClick={() => actions.newRequest(node.id)}>
                 Add a request
@@ -492,11 +492,12 @@ function RequestRow({
           }}
           onClick={() => open(false)}
           onDoubleClick={() => open(true)}
-          style={{ paddingLeft: 22 + depth * 12 }}
-          className={cn('group relative flex h-7 cursor-pointer items-center gap-2 pr-1 text-[13px] select-none hover:bg-accent', active && 'bg-accent')}
+          // Same indent as a folder at this depth: the method takes the place of its chevron and icon, so names line up.
+          style={{ paddingLeft: 6 + depth * 12 }}
+          className={cn('group relative flex h-7 cursor-pointer items-center gap-1 pr-1 text-[13px] select-none hover:bg-accent', active && 'bg-accent')}
         >
           {dropAt && <span className={cn('pointer-events-none absolute inset-x-0 h-0.5 bg-primary', dropAt === 'before' ? 'top-0' : 'bottom-0')} />}
-          <span className={cn('w-11 shrink-0 text-right font-mono text-[10px] font-bold', `method-${request.method}`)}>
+          <span className={cn('w-8 shrink-0 text-right font-mono text-[10px] font-bold', `method-${request.method}`)}>
             {request.method === 'DELETE' ? 'DEL' : request.method === 'OPTIONS' ? 'OPT' : request.method}
           </span>
           <span className="truncate">{request.name}</span>
