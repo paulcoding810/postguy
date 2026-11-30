@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BotIcon, CopyIcon, DatabaseIcon, FolderOpenIcon, SendIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { ArchiveIcon, BotIcon, CopyIcon, DatabaseIcon, FolderOpenIcon, LoaderIcon, SendIcon, SlidersHorizontalIcon } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { create } from 'zustand';
@@ -188,8 +188,17 @@ function RequestSettings() {
 }
 
 function DataSettings() {
+  const qc = useQueryClient();
   const info = useQuery({ queryKey: ['settings', 'app'], queryFn: () => api('GET /settings/app') });
   const d = info.data;
+  const backUp = useMutation({
+    mutationFn: () => api('POST /settings/backup'),
+    onSuccess: (b) => {
+      void qc.invalidateQueries({ queryKey: ['settings', 'app'] });
+      toast.success(`Backed up to ${b.name}`);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
   const reveal = async (path: string) => {
     if (!isTauri) return void navigator.clipboard.writeText(path).then(() => toast.success('Path copied'));
     try {
@@ -211,13 +220,23 @@ function DataSettings() {
       </Field>
       {d.dataDir && <p className="py-2 font-mono text-[11px] break-all text-muted-foreground select-text">{d.dataDir}</p>}
       <div className="py-2">
-        <span className="text-sm font-medium">Backups</span>
-        <p className="text-xs text-muted-foreground">Copies of the database taken before an update changed it; the latest three are kept.</p>
+        <div className="flex items-start justify-between gap-4">
+          <span className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium">Backups</span>
+            <span className="text-xs text-muted-foreground">
+              Complete copies of the database, safe to make while Postguy runs. Copies taken before an update are kept three at a time. Secret values are in them as plain text.
+            </span>
+          </span>
+          <Button size="sm" variant="outline" disabled={!d.dataDir || backUp.isPending} onClick={() => backUp.mutate()}>
+            {backUp.isPending ? <LoaderIcon className="animate-spin" /> : <ArchiveIcon />} Back up now
+          </Button>
+        </div>
         {d.backups.length ? (
           <ul className="mt-2 flex flex-col gap-1">
             {d.backups.map((b) => (
               <li key={b.name} className="flex items-center gap-2 text-xs">
                 <span className="min-w-0 flex-1 truncate font-mono">{b.name}</span>
+                <span className="text-muted-foreground">{b.kind === 'manual' ? 'Yours' : 'Before update'}</span>
                 <span className="text-muted-foreground">{new Date(b.createdAt).toLocaleDateString()}</span>
                 <span className="w-16 text-right text-muted-foreground">{formatBytes(b.size)}</span>
                 <Button size="icon-xs" variant="ghost" aria-label={`Show ${b.name}`} onClick={() => void reveal(b.path)}>

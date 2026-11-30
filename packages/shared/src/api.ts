@@ -143,8 +143,15 @@ export const UpdatePreferences = z.object({ autoUpdateCheck: z.boolean().optiona
 export interface AppInfo {
   dataDir: string | null;
   database: string | null;
-  /** Copies taken before an update's migrations, newest first. */
-  backups: { name: string; path: string; size: number; createdAt: number }[];
+  /** Copies made with Back up now or taken before an update's migrations, newest first. */
+  backups: AppBackup[];
+}
+export interface AppBackup {
+  name: string;
+  path: string;
+  size: number;
+  createdAt: number;
+  kind: 'manual' | 'update';
 }
 
 /**
@@ -490,6 +497,7 @@ export interface ApiRoutes {
   'GET /settings/requests': { response: RequestDefaults };
   'PATCH /settings/requests': { body: z.input<typeof UpdateRequestDefaults>; response: RequestDefaults };
   'GET /settings/app': { response: AppInfo };
+  'POST /settings/backup': { response: AppBackup };
   'GET /activity': { query: z.input<typeof ActivityQuery>; response: { items: ActivityItem[]; next: number | null } };
   'GET /settings/preferences': { response: Preferences };
   'PATCH /settings/preferences': { body: z.input<typeof UpdatePreferences>; response: Preferences };

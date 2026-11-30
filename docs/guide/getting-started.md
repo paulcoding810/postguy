@@ -53,7 +53,7 @@ Postguy checks for a new version at most once a day. When there is one, a messag
 
 ## Where your data lives
 
-The installed app keeps its database, logs (`server.log`) and settings in your operating system's app-data folder. **Settings → Data** shows where, and the backups taken before updates. Nothing is synced or sent anywhere, apart from the requests you send and the [update check](#updates).
+The installed app keeps its database, logs (`server.log`) and settings in your operating system's app-data folder. **Settings → Data** shows where, and the backups taken before updates. **Back up now** there writes a complete copy of the database next to it, safe to make while Postguy runs; copy it anywhere to keep it, or to move your work to another machine (quit Postguy and put it in place of `postguy.db`). Backups hold secret values in plain text. Nothing is synced or sent anywhere, apart from the requests you send and the [update check](#updates).
 
 ## Find your way around
 
