@@ -54,7 +54,7 @@ Claude reads a request's scripts with `get_request`. With **Edit** it changes th
 
 ## Uploading files
 
-`send_request` can send form-data bodies with file fields (`files`) and binary bodies (`file`), but only files inside the **Upload folder** you choose in **Settings → Claude**. Paths are checked after symlinks are followed, and relative paths are read from that folder. With no folder chosen, Claude can't upload anything.
+`send_request` can send form-data bodies with file fields (`files`) and binary bodies (`file`), but only files inside the **Upload folder** you choose in **Settings → Claude**. Paths are checked after symlinks are followed, relative paths are read from that folder, and the exact file that passed the check is the one sent. Claude can't save a request that points at a file outside the folder either, and an import Claude runs has such file paths cleared. With no folder chosen, Claude can't upload anything.
 
 ## Per environment
 

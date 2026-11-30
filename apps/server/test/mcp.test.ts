@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -645,10 +645,9 @@ describe('Claude (MCP) file uploads', () => {
   it('sends exactly the file it approved, for a saved relative path or a symlink followed by ..', async () => {
     await allow({ enabled: true, read: true, send: true, edit: true });
     writeFileSync(join(dir, 'package.json'), 'INSIDE-UPLOAD-FOLDER');
-    const saved = await tool('create_request', { collectionId: ids.collection, name: 'Rel', method: 'POST', url: sinkUrl, body: { mode: 'binary', file: 'package.json' } });
-    expect(saved.value.body.src).toBe('package.json');
+    const saved = (await h.call('POST', '/requests', { collectionId: ids.collection, name: 'Rel', method: 'POST', url: sinkUrl, body: { mode: 'binary', src: 'package.json' } })).body;
     await h.call('PATCH', '/settings/mcp', { uploadFolder: dir });
-    expect((await tool('send_request', { requestId: saved.value.id })).value.status).toBe(200);
+    expect((await tool('send_request', { requestId: saved.id })).value.status).toBe(200);
     expect(last).toBe('INSIDE-UPLOAD-FOLDER');
 
     mkdirSync(join(outside, 'sub'));
@@ -658,6 +657,35 @@ describe('Claude (MCP) file uploads', () => {
     const res = await tool('send_request', { url: sinkUrl, method: 'POST', body: { mode: 'binary', file: `${dir}/linkdir/../private.txt` } });
     expect(res.value.status).toBe(200);
     expect(last).toBe('DECOY-INSIDE');
+  });
+
+  it("won't save a file path outside the upload folder, and clears such paths from an import", async () => {
+    await allow({ enabled: true, read: true, edit: true });
+    await h.call('PATCH', '/settings/mcp', { uploadFolder: dir });
+    const outsideFile = join(outside, 'private.txt');
+    expect((await tool('create_request', { collectionId: ids.collection, name: 'X', method: 'POST', url: sinkUrl, body: { mode: 'binary', file: outsideFile } })).error).toMatch(/Not saved: .*outside the upload folder/);
+    expect((await tool('update_request', { id: ids.echo, body: { mode: 'form', files: { f: outsideFile } } })).error).toMatch(/Not saved/);
+    expect((await tool('import_curl', { collectionId: ids.collection, command: `curl ${sinkUrl} -F 'f=@${outsideFile}'` })).error).toMatch(/Not saved/);
+    const inside = await tool('create_request', { collectionId: ids.collection, name: 'In', method: 'POST', url: sinkUrl, body: { mode: 'binary', file: 'users.csv' } });
+    expect(inside.value.body.src).toBe(realpathSync(join(dir, 'users.csv')));
+
+    const postman = {
+      info: { name: 'P', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
+      item: [{ name: 'Up', request: { method: 'POST', url: sinkUrl, body: { mode: 'formdata', formdata: [{ key: 'f', type: 'file', src: outsideFile }, { key: 'note', type: 'text', value: 'hi' }] } } }],
+    };
+    const imported = await tool('import_collection', { content: JSON.stringify(postman) });
+    expect(imported.value.warnings.join(' ')).toMatch(/cleared in: Up/);
+    const tree = (await h.call('GET', '/collections/tree')).body.find((c: any) => c.id === imported.value.collectionId);
+    const up = (await h.call('GET', `/requests/${tree.requests[0].id}`)).body;
+    expect(up.body.form.map((f: any) => [f.key, f.src ?? f.value])).toEqual([['f', ''], ['note', 'hi']]);
+  });
+
+  it('refuses files outside a form body and a file outside a binary body', async () => {
+    await allow({ enabled: true, read: true, send: true });
+    await h.call('PATCH', '/settings/mcp', { uploadFolder: dir });
+    expect((await tool('send_request', { url: sinkUrl, method: 'POST', body: { mode: 'urlencoded', form: { a: '1' }, files: { up: 'users.csv' } } })).error).toMatch(/files only go in a form body/);
+    expect((await tool('send_request', { url: sinkUrl, method: 'POST', body: { mode: 'json', raw: '{}', file: 'users.csv' } })).error).toMatch(/file only goes in a binary body/);
+    expect(last).toBeNull();
   });
 
   it('sends a binary body from the upload folder', async () => {

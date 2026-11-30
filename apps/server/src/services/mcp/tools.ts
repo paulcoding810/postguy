@@ -85,6 +85,8 @@ const inFolder = (path: string, folder: string | null) => (folder && !isAbsolute
 
 function toPatch(p: RequestPatch, folder: string | null = null, current?: { pre: string; post: string }) {
   const b = p.body;
+  if (b?.files && Object.keys(b.files).length && b.mode !== 'form') throw new HttpError(400, `files only go in a form body (mode: "form"), not "${b.mode}"`, 'bad_request');
+  if (b?.file !== undefined && b.mode !== 'binary') throw new HttpError(400, `file only goes in a binary body (mode: "binary"), not "${b.mode}"`, 'bad_request');
   const form = b && [...(kvs(b.form) ?? []), ...Object.entries(b.files ?? {}).map(([key, path]) => ({ id: newId(8), key, value: '', enabled: true, type: 'file' as const, src: inFolder(path, folder) }))];
   return {
     ...(p.name !== undefined && { name: p.name }),
@@ -108,6 +110,27 @@ function toPatch(p: RequestPatch, folder: string | null = null, current?: { pre:
 function plainCredentialNote(vars: { key: string; value: string; secret?: boolean }[]) {
   const keys = vars.filter((v) => !v.secret && looksLikeCredential(v.key, v.value)).map((v) => v.key);
   return keys.length ? { warning: `${keys.join(', ')} ${keys.length > 1 ? 'look' : 'looks'} like a credential stored as plain text; set it again with secret: true so it's masked.` } : {};
+}
+
+type SavedBody = RequestDefinition['body'];
+
+const fileFields = (body: SavedBody | undefined): string[] =>
+  body?.mode === 'binary' ? (body.src ? [body.src] : []) : body?.mode === 'form' ? (body.form ?? []).flatMap((f) => (f.type === 'file' && f.src ? [f.src] : [])) : [];
+
+function approveFiles(db: Db, body: SavedBody): SavedBody {
+  const paths = fileFields(body);
+  if (!paths.length) return body;
+  const check = uploadGuard(db);
+  const approved = new Map(
+    paths.map((path) => {
+      const r = check(path);
+      if ('error' in r) throw new HttpError(403, `Not saved: ${r.error}`, 'mcp_file_not_allowed');
+      return [path, r.path] as const;
+    }),
+  );
+  return body.mode === 'binary'
+    ? { ...body, src: approved.get(body.src!)! }
+    : { ...body, form: body.form?.map((f) => (f.type === 'file' && f.src ? { ...f, src: approved.get(f.src)! } : f)) };
 }
 
 function flatten(nodes: CollectionTreeNode[], path: string[] = []): { id: string; name: string; method: string; url: string; collectionId: string; folder: string }[] {
@@ -300,13 +323,14 @@ export function createMcpServer(db: Db): McpServer {
     ({ collectionId, ...patch }) => {
       const env = environmentFor(db);
       const def = RequestDefinition.parse({ method: 'GET', ...toPatch(patch, getMcpSettings(db).uploadFolder) });
-      return mask(createRequest(db, { ...def, collectionId }), hiddenSecrets(db, env));
+      return mask(createRequest(db, { ...def, body: approveFiles(db, def.body), collectionId }), hiddenSecrets(db, env));
     },
   );
 
   tool('update_request', 'edit', 'Changes a saved request. Only the given fields change; headers and params replace the existing ones.', { id: z.string(), ...RequestFields }, ({ id, ...patch }) => {
     const env = environmentFor(db);
-    const r = updateRequest(db, id, toPatch(patch, getMcpSettings(db).uploadFolder, getRequest(db, id).scripts));
+    const changes = toPatch(patch, getMcpSettings(db).uploadFolder, getRequest(db, id).scripts);
+    const r = updateRequest(db, id, changes.body ? { ...changes, body: approveFiles(db, changes.body as SavedBody) } : changes);
     return mask(r, hiddenSecrets(db, env));
   });
 
@@ -318,7 +342,7 @@ export function createMcpServer(db: Db): McpServer {
     ({ collectionId, command, name }) => {
       const env = environmentFor(db);
       const parsed = parseCurl(command);
-      const r = createRequest(db, { ...parsed.request, ...(name && { name }), collectionId });
+      const r = createRequest(db, { ...parsed.request, body: approveFiles(db, parsed.request.body), ...(name && { name }), collectionId });
       return { request: mask(r, hiddenSecrets(db, env)), warnings: parsed.warnings };
     },
   );
@@ -331,9 +355,26 @@ export function createMcpServer(db: Db): McpServer {
     async ({ content, url, name }) => {
       if (!content && !url) throw new HttpError(400, 'Give content or a url', 'bad_request');
       const res = await importOpenApi(db, url ? { sourceType: 'url', url, name } : { sourceType: 'paste', content, name });
-      return { kind: res.kind, name: res.name, collectionId: res.collectionId, requestCount: res.requestCount, warnings: res.warnings };
+      const cleared = clearOutsideFiles(res.collectionId);
+      const warnings = cleared.length ? [...res.warnings, `File paths outside the upload folder were cleared in: ${cleared.join(', ')}.`] : res.warnings;
+      return { kind: res.kind, name: res.name, collectionId: res.collectionId, requestCount: res.requestCount, warnings };
     },
   );
+
+  const clearOutsideFiles = (collectionId: string): string[] => {
+    const check = uploadGuard(db);
+    const ids = subtreeIds(db, collectionId);
+    const rows = db.select({ id: requests.id }).from(requests).where(inArray(requests.collectionId, ids)).all();
+    return rows.flatMap(({ id }) => {
+      const r = getRequest(db, id);
+      if (!fileFields(r.body).some((path) => 'error' in check(path))) return [];
+      const keep = (path: string) => !('error' in check(path));
+      const body: SavedBody =
+        r.body.mode === 'binary' ? { ...r.body, src: '' } : { ...r.body, form: r.body.form?.map((f) => (f.type === 'file' && f.src && !keep(f.src) ? { ...f, src: '' } : f)) };
+      updateRequest(db, id, { body });
+      return [r.name];
+    });
+  };
 
   // ---------- folders ----------
   tool('list_folders', 'read', 'Lists collections and folders as a tree, with ids and request counts, including empty folders.', {}, () => {
