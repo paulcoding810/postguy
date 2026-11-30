@@ -1,6 +1,6 @@
 [package]
 name = "postguy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Postguy, a local-first API workspace"
 edition = "2021"
 
