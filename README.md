@@ -10,7 +10,11 @@ User documentation: [postguy.paulcoding.com](https://postguy.paulcoding.com/) (s
 
 ## Install
 
-Download the installer for macOS, Windows or Linux from the [releases page](https://github.com/paulcoding810/postguy/releases).
+Download the installer for macOS, Windows or Linux from the [releases page](https://github.com/paulcoding810/postguy/releases), or on macOS install it with Homebrew:
+
+```sh
+brew install --cask paulcoding810/tap/postguy
+```
 
 If macOS says **“Postguy is damaged and can’t be opened”**, the build isn't notarized by Apple yet. Move Postguy to Applications, then run this once in Terminal:
 
@@ -139,7 +143,7 @@ Claude Code can use Postguy through the Model Context Protocol: find and send re
 
 `pnpm build:app` bundles the server with esbuild into `src-tauri/resources/server` (with the native SQLite module, QuickJS WebAssembly and migrations) and ships Node as a Tauri sidecar. If the local Node links shared libraries (Homebrew's does), the official build of the same version is downloaded from nodejs.org and verified against its published SHA-256 checksums. The app starts the server on a free port with a random token, stores data in the OS app-data folder (`server.log` sits there too), and stops it on exit.
 
-Releases for macOS (Apple Silicon and Intel), Windows and Linux are built by GitHub Actions, with macOS signing and notarization when Apple credentials are configured. See [docs/reference/releasing.md](docs/reference/releasing.md).
+Releases for macOS (Apple Silicon and Intel), Windows and Linux are built by GitHub Actions, with macOS signing and notarization when Apple credentials are configured. Publishing a release also updates the Homebrew cask in `paulcoding810/homebrew-tap`, which needs the `HOMEBREW_TAP_TOKEN` secret. See [docs/reference/releasing.md](docs/reference/releasing.md).
 
 ## Status
 

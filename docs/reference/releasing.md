@@ -31,6 +31,12 @@ A tag with a suffix, such as `v0.2.0-beta.1`, creates a pre-release.
 
 Running the workflow manually (Actions → Release → Run workflow) builds the same installers and uploads them as workflow artifacts instead of a release.
 
+## Homebrew
+
+Publishing a release (not a pre-release) runs `.github/workflows/homebrew.yml`. It downloads the Apple Silicon and Intel `.dmg` files, writes `Casks/postguy.rb` in [paulcoding810/homebrew-tap](https://github.com/paulcoding810/homebrew-tap) with their SHA-256 checksums (`scripts/homebrew-cask.mjs`), and pushes it. Users then get the new version with `brew upgrade --cask postguy`.
+
+It needs a `HOMEBREW_TAP_TOKEN` repository secret: a token that can push to `homebrew-tap`, such as a fine-grained token with **Contents: Read and write** on that repository only. Without it the step is skipped with a notice. To publish an existing release to the tap, run Actions → Homebrew → Run workflow with its tag, e.g. `v0.1.0`.
+
 ## macOS signing and notarization
 
 Without the secrets below, macOS builds are unsigned: they run, but users must right-click → Open the first time. With them, every binary is signed with your Developer ID and the hardened runtime, and the app is notarized by Apple.
