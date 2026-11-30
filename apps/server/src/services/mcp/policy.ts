@@ -49,21 +49,21 @@ export function environmentForAction(db: Db, ref?: string | null): Environment |
  */
 export function uploadGuard(db: Db) {
   const folder = getMcpSettings(db).uploadFolder;
-  return (path: string): string | null => {
-    if (!folder) return 'Claude may not upload files. Allow a folder in Postguy (Settings → Claude → Upload folder).';
+  return (path: string): { path: string } | { error: string } => {
+    if (!folder) return { error: 'Claude may not upload files. Allow a folder in Postguy (Settings → Claude → Upload folder).' };
     let root: string;
     try {
       root = realpathSync(folder);
     } catch {
-      return `The upload folder ${folder} doesn't exist.`;
+      return { error: `The upload folder ${folder} doesn't exist.` };
     }
     let file: string;
     try {
       file = realpathSync(resolve(root, path));
     } catch {
-      return `File not found: ${path}`;
+      return { error: `File not found: ${path}` };
     }
-    return file.startsWith(root + sep) ? null : `${path} is outside the upload folder ${folder}; Claude may only upload files from there.`;
+    return file.startsWith(root + sep) ? { path: file } : { error: `${path} is outside the upload folder ${folder}; Claude may only upload files from there.` };
   };
 }
 

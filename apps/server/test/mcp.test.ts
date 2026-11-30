@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -640,6 +640,24 @@ describe('Claude (MCP) file uploads', () => {
       expect(res.value.error.code, path).toBe('FILE_NOT_ALLOWED');
     }
     expect(last).toBeNull();
+  });
+
+  it('sends exactly the file it approved, for a saved relative path or a symlink followed by ..', async () => {
+    await allow({ enabled: true, read: true, send: true, edit: true });
+    writeFileSync(join(dir, 'package.json'), 'INSIDE-UPLOAD-FOLDER');
+    const saved = await tool('create_request', { collectionId: ids.collection, name: 'Rel', method: 'POST', url: sinkUrl, body: { mode: 'binary', file: 'package.json' } });
+    expect(saved.value.body.src).toBe('package.json');
+    await h.call('PATCH', '/settings/mcp', { uploadFolder: dir });
+    expect((await tool('send_request', { requestId: saved.value.id })).value.status).toBe(200);
+    expect(last).toBe('INSIDE-UPLOAD-FOLDER');
+
+    mkdirSync(join(outside, 'sub'));
+    writeFileSync(join(dir, 'private.txt'), 'DECOY-INSIDE');
+    symlinkSync(join(outside, 'sub'), join(dir, 'linkdir'));
+    last = null;
+    const res = await tool('send_request', { url: sinkUrl, method: 'POST', body: { mode: 'binary', file: `${dir}/linkdir/../private.txt` } });
+    expect(res.value.status).toBe(200);
+    expect(last).toBe('DECOY-INSIDE');
   });
 
   it('sends a binary body from the upload folder', async () => {

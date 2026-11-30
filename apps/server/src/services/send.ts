@@ -70,8 +70,8 @@ export interface SendOptions {
   postScripts?: boolean;
   /** Last check before anything goes out, scripts' sends and token requests included; an error stops it (e.g. a secret going to an unknown host). */
   guard?: (url: string, carriesSecret: boolean) => { code: string; message: string } | null;
-  /** Checks each file a body would upload; a message stops the request (e.g. a file outside Claude's upload folder). */
-  fileGuard?: (path: string) => string | null;
+  /** Checks each file a body would upload and gives the exact file to read, or an error that stops the request. */
+  fileGuard?: (path: string) => { path: string } | { error: string };
   /** Values scripts see as •••••• (secrets Claude may not see), so a script can't pass them on. */
   hideFromScripts?: string[];
 }
@@ -367,9 +367,19 @@ export async function send(db: Db, input: z.output<typeof SendInput>, opts: Send
   }
   const refused = opts.guard?.(resolution.request.url, resolution.secrets.length > 0);
   if (refused) return failure(def, refused, resolution.unresolved, scripts, redactedRequest);
-  for (const path of opts.fileGuard ? bodyFiles(resolution.request.body) : []) {
-    const why = opts.fileGuard!(path);
-    if (why) return failure(def, { code: 'FILE_NOT_ALLOWED', message: why }, [], scripts, redactedRequest);
+  if (opts.fileGuard) {
+    const approved = new Map<string, string>();
+    for (const path of bodyFiles(resolution.request.body)) {
+      const check = opts.fileGuard(path);
+      if ('error' in check) return failure(def, { code: 'FILE_NOT_ALLOWED', message: check.error }, [], scripts, redactedRequest);
+      approved.set(path, check.path);
+    }
+    const b = resolution.request.body;
+    resolution.request.body = {
+      ...b,
+      ...(b.file && { file: approved.get(b.file)! }),
+      ...(b.multipart && { multipart: { ...b.multipart, parts: b.multipart.parts.map((p) => ('file' in p ? { ...p, file: approved.get(p.file)! } : p)) } }),
+    };
   }
   const loaded = loadBodyFiles(resolution.request.body);
   if ('error' in loaded) return failure(def, loaded.error, [], scripts, redactedRequest);
