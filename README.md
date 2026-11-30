@@ -1,5 +1,7 @@
 # Postguy
 
+![Postguy logging in, then sending a request authenticated with the token from the login response](https://github.com/user-attachments/assets/cdb4a788-9e6a-4d32-abf9-a6f6eb1e5476)
+
 A local-first desktop API workspace: import OpenAPI specs, send requests, remember JSON responses, and reference values from earlier responses without copying them by hand.
 
 Built with Tauri, React, Vite and TypeScript on the front end, and a Node/Fastify server with SQLite (Drizzle ORM) behind it.
