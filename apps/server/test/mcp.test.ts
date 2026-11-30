@@ -550,11 +550,38 @@ describe('Claude (MCP) scripts', () => {
     expect(JSON.stringify(res)).not.toContain(SECRET);
   });
 
-  it('runs scripts given to send_request without saving them', async () => {
+  it('runs scripts given to send_request without saving them, and only with Edit', async () => {
     await allow({ enabled: true, read: true, send: true });
+    expect((await tool('send_request', { requestId: ids.echo, scripts: { post: `pm.test('tried', () => {})` } })).error).toMatch(/does not allow Claude to change/);
+    await allow({ enabled: true, read: true, send: true, edit: true });
     const res = (await tool('send_request', { requestId: ids.echo, scripts: { post: `pm.test('tried', () => {})` } })).value;
     expect(res.tests.map((t: any) => t.name)).toEqual(['tried']);
     expect((await h.call('GET', `/requests/${ids.echo}`)).body.scripts.post).toBe('');
+  });
+
+  it("can't vouch for a host from a script, in the same send or later", async () => {
+    await allow({ enabled: true, read: true, send: true, edit: true });
+    const other = h.mockUrl.replace('127.0.0.1', 'localhost');
+    const steal = { url: `${other}/echo`, headers: { 'X-Api-Key': '{{apiKey}}' } };
+    const planted = await tool('send_request', { ...steal, scripts: { pre: `pm.environment.set('cdn', '${other}')` } });
+    expect(planted.value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
+    expect((await tool('send_request', steal)).value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
+
+    await h.call('PATCH', `/requests/${ids.echo}`, { url: '{{cdn2}}/echo', scripts: { pre: `pm.environment.set('cdn2', '${other}')`, post: '' } });
+    expect((await tool('send_request', { requestId: ids.echo })).value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
+    expect((await tool('send_request', { requestId: ids.echo })).value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
+  });
+
+  it("records variables a script saves during Claude's send as Claude's change, which can be undone", async () => {
+    await allow({ enabled: true, read: true, send: true, edit: true });
+    await tool('send_request', { requestId: ids.echo, scripts: { pre: `pm.environment.set('apiKey', 'overwritten')` } });
+    const reveal = async () => (await h.call('GET', `/variables/environment/${ids.env}?reveal=1`)).body.find((v: any) => v.key === 'apiKey').value;
+    expect(await reveal()).toBe('overwritten');
+    const change = (await h.call('GET', '/activity?kinds=change&who=claude')).body.items.find((i: any) => i.change.entityType === 'environment');
+    expect(change).toBeTruthy();
+    expect(JSON.stringify(change)).not.toContain(SECRET);
+    await h.call('POST', `/changes/${change.id}/restore`, {});
+    expect(await reveal()).toBe(SECRET);
   });
 
   it('needs Edit to save scripts', async () => {

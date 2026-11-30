@@ -42,7 +42,7 @@ Claude can only delete what can be brought back: requests, folders and collectio
 
 ## Secrets only go where they already go
 
-A request that would carry a secret is refused unless its host is one your saved requests already use. So a prompt injection hidden in a response can't make Claude send your token somewhere else. This covers requests a script sends and OAuth 2.0 token requests too. A host Claude adds, by saving a request or variable that points at it, stays untrusted until you send there yourself.
+A request that would carry a secret is refused unless its host is one your saved requests already use. So a prompt injection hidden in a response can't make Claude send your token somewhere else. This covers requests a script sends and OAuth 2.0 token requests too. A host Claude adds, by saving a request or variable that points at it or by a script saving one while Claude sends, stays untrusted until you send there yourself.
 
 ## Which environment Claude uses
 
@@ -50,7 +50,7 @@ A request that would carry a secret is refused unless its host is one your saved
 
 ## Scripts
 
-Claude reads a request's scripts with `get_request`. With **Edit** it changes them through `update_request` (`scripts: { pre, post }`; a script it leaves out stays as it is). `send_request` also takes scripts to try once without saving them. The reply has the test results, script errors and `console.log` output, with secrets masked. Scripts Claude runs see secret values as `••••••`.
+Claude reads a request's scripts with `get_request`. With **Edit** it changes them through `update_request` (`scripts: { pre, post }`; a script it leaves out stays as it is). `send_request` also takes scripts to try once without saving them; that needs **Edit** too, because a script can save variables. Variables a script saves while Claude sends show in Activity as Claude's change, and can be undone. The reply has the test results, script errors and `console.log` output, with secrets masked. Scripts Claude runs see secret values as `••••••`.
 
 ## Uploading files
 

@@ -220,6 +220,7 @@ export async function send(db: Db, input: z.output<typeof SendInput>, opts: Send
   let answeredUrl: string | null = null;
   const selfName = (opts.selfName ?? input.request.name).toLowerCase();
   const hidden = opts.hideFromScripts ?? [];
+  const scriptSource = opts.source === 'mcp' ? 'mcp' : 'script';
   const hide = <T,>(v: T): T => (hidden.length && typeof v === 'string' ? (redactText(v, hidden) as T) : v);
   const host = (ctx: ResolutionContext): ScriptHost => ({
     response: (name) => {
@@ -250,8 +251,8 @@ export async function send(db: Db, input: z.output<typeof SendInput>, opts: Send
           : envTarget();
       if (value === null) {
         const rest = listVariables(db, t.scope, t.ownerId, true).filter((v) => v.key !== key);
-        withSource('script', () => replaceVariables(db, t.scope, t.ownerId, rest.map(({ key: k, value: val, isSecret, enabled }) => ({ key: k, value: val, isSecret, enabled }))));
-      } else withSource('script', () => setVariable(db, t.scope, t.ownerId, key, typeof value === 'string' ? value : JSON.stringify(value)));
+        withSource(scriptSource, () => replaceVariables(db, t.scope, t.ownerId, rest.map(({ key: k, value: val, isSecret, enabled }) => ({ key: k, value: val, isSecret, enabled }))));
+      } else withSource(scriptSource, () => setVariable(db, t.scope, t.ownerId, key, typeof value === 'string' ? value : JSON.stringify(value)));
     },
     sendRequest: (req) => scriptSend(req),
   });

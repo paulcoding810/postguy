@@ -140,10 +140,9 @@ export function allKnownHosts(db: Db): Set<string> {
 
 /** The send guard for Claude: secrets only travel to hosts the user already sends them to. */
 export function secretHostGuard(db: Db, environmentId: string | null) {
-  let known: Set<string> | null = null;
+  const known = knownHosts(db, environmentId);
   return (url: string, carriesSecret: boolean) => {
     if (!carriesSecret) return null;
-    known ??= knownHosts(db, environmentId);
     const host = hostOf(url);
     if (host && known.has(host) && !untrustedHosts(db).has(host)) return null;
     return {

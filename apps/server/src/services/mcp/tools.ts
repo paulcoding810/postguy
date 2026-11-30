@@ -137,7 +137,7 @@ export function createMcpServer(db: Db): McpServer {
         try {
           requirePermission(db, need);
           // A restore only brings back what the user had, so its hosts stay trusted.
-          hostsBefore = need === 'edit' && name !== 'restore_change' ? allKnownHosts(db) : null;
+          hostsBefore = (need === 'edit' && name !== 'restore_change') || need === 'send' ? allKnownHosts(db) : null;
           return json(await withSource('mcp', () => handler(args)));
         } catch (e) {
           return { isError: true, content: [{ type: 'text', text: (e as Error).message }] } satisfies Result;
@@ -244,6 +244,7 @@ export function createMcpServer(db: Db): McpServer {
     'Sends a saved request (optionally with changes) or a new one, and returns the response, test results and script logs. Uses the given or active environment.',
     { requestId: z.string().optional(), ...RequestFields, environment: z.string().optional().describe('Name or id. Defaults to the active one unless the user requires it to be named') },
     async ({ requestId, environment, ...patch }) => {
+      if (patch.scripts) requirePermission(db, 'edit');
       const env = environmentForAction(db, environment);
       const saved = requestId ? getRequest(db, requestId) : null;
       if (!saved && !patch.url) throw new HttpError(400, 'Give a requestId, or a url for a new request', 'bad_request');
