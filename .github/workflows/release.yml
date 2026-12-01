@@ -1,7 +1,7 @@
 name: Release
 
 # Builds installers for macOS (Apple Silicon and Intel), Windows and Linux.
-# A tag like v0.2.0 creates a draft GitHub release with all installers attached (v0.2.0-beta.1 makes a
+# A tag like v0.2.0 publishes a GitHub release with all installers once every platform is built (v0.2.0-beta.1 makes a
 # pre-release); the tag must match the version in tauri.conf.json. A manual run uploads workflow artifacts instead.
 on:
   push:
@@ -15,7 +15,7 @@ jobs:
   check:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check that the tag matches the app version
         if: github.ref_type == 'tag'
         run: |
@@ -28,8 +28,8 @@ jobs:
       - name: Check that CHANGELOG.md has notes for this version
         if: github.ref_type == 'tag'
         run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" > /dev/null || { echo "::error::Add a \"## ${GITHUB_REF_NAME#v}\" section to CHANGELOG.md"; exit 1; }
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -55,11 +55,11 @@ jobs:
     env:
       HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: pnpm
@@ -138,7 +138,7 @@ jobs:
             echo 'POSTGUY_NOTES_EOF'
           } >> "$GITHUB_OUTPUT"
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -147,7 +147,7 @@ jobs:
           projectPath: apps/desktop
           tauriScript: pnpm tauri
           args: --target ${{ matrix.target }} --config src-tauri/tauri.bundle.conf.json ${{ steps.updater.outputs.args }}
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: Postguy ${{ github.ref_name }}
           releaseBody: ${{ steps.notes.outputs.body }}
@@ -156,7 +156,7 @@ jobs:
 
       - name: Upload installers
         if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: postguy-${{ matrix.target }}
           path: |
@@ -168,3 +168,21 @@ jobs:
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
           if-no-files-found: ignore
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+
+  homebrew:
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit

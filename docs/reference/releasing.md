@@ -23,7 +23,7 @@ A newer push to the same branch cancels the run in progress.
 1. Bump `version` in `apps/desktop/src-tauri/tauri.conf.json` (and `Cargo.toml` and `apps/desktop/package.json` if you track it there).
 2. In `CHANGELOG.md`, rename **Unreleased** to the new version (`## 0.2.0 – 2026-12-01`) and add an empty **Unreleased** above it. Write the notes for people using the app, not as a list of commits. Check what will be published with `node scripts/release-notes.mjs v0.2.0`.
 3. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-4. The workflow checks that the tag matches the version in `tauri.conf.json`, that `CHANGELOG.md` has a section for it, and runs the tests. It then builds every platform and attaches the installers to a **draft** GitHub release whose notes are that section. Review it and publish.
+4. The workflow checks that the tag matches the version in `tauri.conf.json`, that `CHANGELOG.md` has a section for it, and runs the tests. It then builds every platform into a draft GitHub release whose notes are that section, and publishes it once all of them are uploaded, so the in-app updater and Homebrew never see a half-built release. If a platform fails, the release stays a draft: fix it and re-run the failed jobs, or delete the draft and tag again.
 
 The same notes go into `latest.json`, so the in-app update message shows their first few points. The tests also fail when `CHANGELOG.md` has no section for the version in `tauri.conf.json`, so a version bump without notes is caught before tagging.
 
@@ -33,7 +33,7 @@ Running the workflow manually (Actions → Release → Run workflow) builds the 
 
 ## Homebrew
 
-Publishing a release (not a pre-release) runs `.github/workflows/homebrew.yml`. It downloads the Apple Silicon and Intel `.dmg` files, writes `Casks/postguy.rb` in [paulcoding810/homebrew-tap](https://github.com/paulcoding810/homebrew-tap) with their SHA-256 checksums (`scripts/homebrew-cask.mjs`), and pushes it. Users then get the new version with `brew upgrade --cask postguy`.
+After a release (not a pre-release) is published, the release workflow runs `.github/workflows/homebrew.yml`; so does publishing a release by hand. It downloads the Apple Silicon and Intel `.dmg` files, writes `Casks/postguy.rb` in [paulcoding810/homebrew-tap](https://github.com/paulcoding810/homebrew-tap) with their SHA-256 checksums (`scripts/homebrew-cask.mjs`), and pushes it. Users then get the new version with `brew upgrade --cask postguy`.
 
 It needs a `HOMEBREW_TAP_TOKEN` repository secret: a token that can push to `homebrew-tap`, such as a fine-grained token with **Contents: Read and write** on that repository only. Without it the step is skipped with a notice. To publish an existing release to the tap, run Actions → Homebrew → Run workflow with its tag, e.g. `v0.1.0`.
 
