@@ -512,6 +512,7 @@ export function runFlow(
   environmentId?: string | null,
   debug = false,
   sendOptions?: Pick<SendOptions, 'source' | 'guard' | 'hideFromScripts' | 'fileGuard'>,
+  inputs?: Record<string, string>,
 ): FlowExecution {
   const flow = getFlowRow(db, flowId);
   const graph = getGraph(db, flowId);
@@ -525,7 +526,7 @@ export function runFlow(
   return startRun(db, executionId, flowId, async (run, emit) => {
     emit({ type: 'execution', execution: executionRow(db, executionId) });
     run.stepMode = debug;
-    const c: StepContext = { db, flow, environmentId: envId, signal: run.controller.signal, runtime: new Map(), executionId, sendOptions };
+    const c: StepContext = { db, flow, environmentId: envId, signal: run.controller.signal, runtime: new Map(Object.entries(inputs ?? {})), executionId, sendOptions };
     const result = await executeFlow(graph, {
       stopOnError: flow.settings.stopOnError,
       signal: run.controller.signal,

@@ -153,6 +153,40 @@ describe('Claude (MCP) access', () => {
     expect(JSON.stringify(value)).not.toContain(SECRET);
     expect((await h.call('GET', '/history')).body[0].source).toBe('mcp');
   });
+
+  it('uses variables given for one send above the environment, without saving them', async () => {
+    await allow({ enabled: true, send: true });
+    await h.call('PUT', `/variables/environment/${ids.env}/who`, { value: 'last-login' });
+    const send = (variables?: Record<string, string>) => tool('send_request', { url: `${h.mockUrl}/echo`, params: { who: '{{who}}' }, ...(variables && { variables }) });
+    expect((await send({ who: 'agent-a' })).value.body).toContain('"who":"agent-a"');
+    expect((await send()).value.body).toContain('"who":"last-login"');
+    const env = (await h.call('GET', `/variables/environment/${ids.env}`)).body;
+    expect(env.find((v: any) => v.key === 'who').value).toBe('last-login');
+  });
+
+  it("can't move a secret to another host by overriding a variable for one send", async () => {
+    await allow({ enabled: true, send: true });
+    const other = h.mockUrl.replace('127.0.0.1', 'localhost');
+    expect((await tool('send_request', { requestId: ids.echo, variables: { baseUrl: other } })).value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
+  });
+
+  it('returns only the selected parts of a JSON response, still masked', async () => {
+    await allow({ enabled: true, send: true });
+    const { value } = await tool('send_request', { requestId: ids.echo, params: { a: '1' }, select: ['$.query.a', "$.headers['x-api-key']", '$.nothing'] });
+    expect(JSON.parse(value.body)).toEqual({ '$.query.a': ['1'], "$.headers['x-api-key']": ['••••••'], '$.nothing': [] });
+    const text = (await tool('send_request', { url: `${h.mockUrl}/text`, select: ['$.a'] })).value;
+    expect(text.body).toMatch(/select needs a JSON response; this one starts: plain text body/);
+  });
+
+  it('runs a flow with inputs its steps read as variables', async () => {
+    await allow({ enabled: true, send: true });
+    const req = (await h.call('POST', '/requests', { collectionId: ids.collection, name: 'Signup', method: 'GET', url: '{{baseUrl}}/echo?email=qa+{{suffix}}@example.com' })).body;
+    const flow = (await h.call('POST', '/flows', { name: 'New account', collectionId: ids.collection })).body;
+    await h.call('PUT', `/flows/${flow.id}/graph`, { steps: [{ id: 's1', name: 'Signup', kind: 'request', requestId: req.id }], connections: [] });
+    const { value } = await tool('run_flow', { flowId: flow.id, inputs: { suffix: 'qa12' } });
+    expect(value.status).toBe('success');
+    expect(value.steps[0].request.url).toContain('qa+qa12@example.com');
+  });
 });
 
 describe('postguy-mcp bridge', () => {

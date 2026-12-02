@@ -1,6 +1,6 @@
 import { isAbsolute, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { parseCurl, resolveTemplate } from '@postguy/core';
+import { parseCurl, queryJsonPath, resolveTemplate } from '@postguy/core';
 import { HTTP_METHODS, looksLikeCredential, newId, RequestDefinition, type CollectionTreeNode, type KeyValue } from '@postguy/shared';
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -30,7 +30,7 @@ const INSTRUCTIONS = `Postguy is the user's API client. Requests live in collect
 (environment, collection, request and global variables) and {{RequestName.path}} references to remembered responses.
 Secret values are always shown as •••••• unless the user allowed it for that environment; write {{name}} in a request and
 Postguy fills it in when sending. Scripts you run see those secrets as •••••• too. Requests carrying a secret are only sent to hosts the user's saved requests already use.
-Use list_requests to find requests, then send_request by id. Files can only be uploaded from the folder the user allowed. Everything you send is labelled "MCP" in the user's history.
+Use list_requests to find requests, then send_request by id. To act as a particular user without changing the environment (for example when other sessions share it), pass variables to send_request, e.g. {"auth_token": "…"}. Files can only be uploaded from the folder the user allowed. Everything you send is labelled "MCP" in the user's history.
 Deleting is a separate permission. Every deletion can be undone with restore_change and the changeId it returns;
 tell the user what you deleted.`;
 
@@ -45,6 +45,16 @@ const MAX_NOTED = 500;
 const json = (value: unknown): Result => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
 
 const clip = (text: string | null) => (text && text.length > BODY_LIMIT ? `${text.slice(0, BODY_LIMIT)}… (${text.length - BODY_LIMIT} more characters)` : text);
+
+function selectFrom(body: string | null, queries: string[]): string {
+  let json: unknown;
+  try {
+    json = JSON.parse(body ?? '');
+  } catch {
+    return clip(`(select needs a JSON response; this one starts: ${(body ?? '').slice(0, 200)})`)!;
+  }
+  return clip(JSON.stringify(Object.fromEntries(queries.map((q) => [q, queryJsonPath(json, q)])), null, 2))!;
+}
 
 const kvs = (record: Record<string, string> | undefined): KeyValue[] | undefined =>
   record && Object.entries(record).map(([key, value]) => ({ id: newId(8), key, value, enabled: true }));
@@ -265,8 +275,22 @@ export function createMcpServer(db: Db): McpServer {
     'send_request',
     'send',
     'Sends a saved request (optionally with changes) or a new one, and returns the response, test results and script logs. Uses the given or active environment.',
-    { requestId: z.string().optional(), ...RequestFields, environment: z.string().optional().describe('Name or id. Defaults to the active one unless the user requires it to be named') },
-    async ({ requestId, environment, ...patch }) => {
+    {
+      requestId: z.string().optional(),
+      ...RequestFields,
+      environment: z.string().optional().describe('Name or id. Defaults to the active one unless the user requires it to be named'),
+      variables: z
+        .record(z.string(), z.string())
+        .optional()
+        .describe('Variables for this call only, above every other scope, e.g. {"auth_token": "…"}. Nothing is saved, so parallel sessions can act as different users.'),
+      select: z
+        .array(z.string().min(1))
+        .min(1)
+        .max(20)
+        .optional()
+        .describe('JSONPath queries, e.g. ["$.lists[*].id", "$.total"]. The body becomes {query: matches}, so large responses stay small.'),
+    },
+    async ({ requestId, environment, variables, select, ...patch }) => {
       if (patch.scripts) requirePermission(db, 'edit');
       const env = environmentForAction(db, environment);
       const saved = requestId ? getRequest(db, requestId) : null;
@@ -276,9 +300,16 @@ export function createMcpServer(db: Db): McpServer {
       const res = await send(
         db,
         { requestId: saved?.id, collectionId: saved?.collectionId ?? null, environmentId: env?.id ?? null, request: def },
-        { source: 'mcp', guard: secretHostGuard(db, env?.id ?? null), hideFromScripts: hiddenSecrets(db, env), fileGuard: uploadGuard(db) },
+        {
+          source: 'mcp',
+          guard: secretHostGuard(db, env?.id ?? null),
+          hideFromScripts: hiddenSecrets(db, env),
+          fileGuard: uploadGuard(db),
+          ...(variables && { runtime: new Map(Object.entries(variables)) }),
+        },
       );
       const hidden = hiddenSecrets(db, env);
+      const body = res.bodyEncoding === 'base64' ? `(binary, ${res.size} bytes, ${res.contentType ?? 'unknown type'})` : select ? selectFrom(res.body, select) : clip(res.body);
       return mask(
         {
           historyId: res.historyId,
@@ -288,7 +319,7 @@ export function createMcpServer(db: Db): McpServer {
           error: res.error,
           timeMs: Math.round(res.timing.totalMs),
           headers: res.headers,
-          body: res.bodyEncoding === 'base64' ? `(binary, ${res.size} bytes, ${res.contentType ?? 'unknown type'})` : clip(res.body),
+          body,
           unresolved: res.unresolved,
           tests: res.scripts.flatMap((s) => s.assertions.map((a) => ({ ok: a.ok, name: a.message, source: s.source }))),
           scriptErrors: res.scripts.filter((s) => s.error).map((s) => `${s.source}: ${s.error}`),
@@ -303,10 +334,24 @@ export function createMcpServer(db: Db): McpServer {
     'run_flow',
     'send',
     'Runs a flow and waits for it to finish (up to 2 minutes), then returns the run report.',
-    { flowId: z.string(), environment: z.string().optional() },
-    async ({ flowId, environment }) => {
+    {
+      flowId: z.string(),
+      environment: z.string().optional(),
+      inputs: z
+        .record(z.string(), z.string())
+        .optional()
+        .describe('Variables for this run only, above every other scope, e.g. {"suffix": "qa12"}. Steps read them as {{suffix}} or flow.get("suffix").'),
+    },
+    async ({ flowId, environment, inputs }) => {
       const env = environmentForAction(db, environment);
-      const exec = runFlow(db, flowId, env?.id ?? null, false, { source: 'mcp', guard: secretHostGuard(db, env?.id ?? null), hideFromScripts: hiddenSecrets(db, env), fileGuard: uploadGuard(db) });
+      const exec = runFlow(
+        db,
+        flowId,
+        env?.id ?? null,
+        false,
+        { source: 'mcp', guard: secretHostGuard(db, env?.id ?? null), hideFromScripts: hiddenSecrets(db, env), fileGuard: uploadGuard(db) },
+        inputs,
+      );
       await Promise.race([waitForExecution(exec.id), new Promise((r) => setTimeout(r, 120_000))]);
       const done = getExecution(db, exec.id);
       if (done.status === 'running' || done.status === 'paused') return { executionId: exec.id, status: done.status, note: 'Still running; check get_flow_run later.' };
