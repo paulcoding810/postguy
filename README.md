@@ -130,7 +130,7 @@ Each collection keeps a history of edits to its requests, folders, scripts, auth
 
 ## Claude (MCP)
 
-Claude Code can use Postguy through the Model Context Protocol: find and send requests, read variables, history and flow runs, run flows, and create or change requests. Turn it on in **Settings → Claude (MCP)** (the robot icon in the top bar, ⌘, or ⌘K), then run the setup command shown there once, e.g. `claude mcp add postguy -- node apps/server/bin/postguy-mcp.mjs`. The bridge finds the running app through `server.json` in its data folder, so Claude reaches Postguy only while it is open.
+Claude Code can use Postguy through the Model Context Protocol: find and send requests, read variables, history and flow runs, run flows, and create or change requests. Turn it on in **Settings → Claude (MCP)** (the robot icon in the top bar, ⌘, or ⌘K), then run the setup command shown there once, e.g. `claude mcp add postguy -- node apps/server/bin/postguy-mcp.mjs`. The bridge finds the running app through `server.json` in its data folder, so Claude reaches Postguy only while it is running (see below for running it without the window).
 
 - **Off by default.** Once on, Claude may only read until you also allow **Send requests**, **Edit** and **Delete**. Each tool call checks the current switches.
 - **Deleting is undoable.** Claude may delete requests, folders and collections (up to 50 requests at a time), never environments, flows or history; each deletion comes back from Change history or Recently deleted.
@@ -138,6 +138,31 @@ Claude Code can use Postguy through the Model Context Protocol: find and send re
 - **Secrets only go where they already go.** A request carrying a secret is refused unless its host is one your saved requests already use, so a prompt injection in a response cannot send your token elsewhere.
 - **Per environment**, in the environment manager: keep an environment away from Claude entirely, or let it see that environment's secret values (for a throwaway local one).
 - Everything Claude sends or changes is labelled **Claude** in **Activity**; pick *Claude* there to review a session.
+
+### Without the window, or from another machine
+
+The installed app ships its own Node and server, so you can run Postguy without its window. Without `--port` and `--token` both are random on each start; set them when something else needs to reach the server:
+
+```sh
+/Applications/Postguy.app/Contents/MacOS/node /Applications/Postguy.app/Contents/Resources/server/server.mjs \
+  --data-dir "$HOME/Library/Application Support/com.postguy.app" --port 4790 --token "$(openssl rand -hex 24)"
+```
+
+It prints a `ready` line with the token; Ctrl-C stops it. The bridge finds it through `server.json` as usual, so Claude works while the app is closed. Don't open the app on the same data while it runs.
+
+The server only listens on `127.0.0.1`. To reach it from another machine, use an SSH tunnel rather than exposing it on the LAN: the token is the only protection and the API returns real secret values.
+
+```sh
+ssh -N -L 4790:127.0.0.1:4790 you@that-mac &
+
+# Claude Code, straight to the server's MCP endpoint
+claude mcp add --transport http postguy http://127.0.0.1:4790/mcp --header "Authorization: Bearer <token>"
+
+# The Postguy app, using that server instead of starting its own (launch it from a terminal, not the Dock)
+POSTGUY_SERVER_URL=http://127.0.0.1:4790 POSTGUY_TOKEN=<token> /Applications/Postguy.app/Contents/MacOS/postguy
+```
+
+Everything then happens on the server machine: requests are sent from there, and file paths (uploads, the Upload folder, backups) are paths on that machine. Use the same Postguy version on both ends.
 
 ## Packaging
 
