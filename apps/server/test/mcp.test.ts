@@ -178,6 +178,19 @@ describe('Claude (MCP) access', () => {
     expect(text.body).toMatch(/select needs a JSON response; this one starts: plain text body/);
   });
 
+  it('returns the whole body of an error response, and adds nothing when the request was not sent', async () => {
+    await allow({ enabled: true, send: true });
+    const failed = (await tool('send_request', { url: `${h.mockUrl}/users/1`, select: ['$.anything'] })).value;
+    expect(failed.status).toBe(401);
+    expect(failed.note).toMatch(/select was not applied to a 401 response/);
+    expect(failed.body).toContain("Missing or invalid bearer token");
+    expect(failed.body).not.toContain('$.anything');
+    const other = h.mockUrl.replace('127.0.0.1', 'localhost');
+    const blocked = (await tool('send_request', { requestId: ids.echo, variables: { baseUrl: other }, select: ['$.a'] })).value;
+    expect(blocked.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
+    expect(JSON.stringify(blocked)).not.toMatch(/select/);
+  });
+
   it('runs a flow with inputs its steps read as variables', async () => {
     await allow({ enabled: true, send: true });
     const req = (await h.call('POST', '/requests', { collectionId: ids.collection, name: 'Signup', method: 'GET', url: '{{baseUrl}}/echo?email=qa+{{suffix}}@example.com' })).body;

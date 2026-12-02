@@ -36,7 +36,7 @@ Claude can only delete what can be brought back: requests, folders and collectio
 ## Sending and running flows
 
 - `send_request` takes `variables` for that call only, e.g. `{"auth_token": "…"}`. They come before every other scope and are never saved, so several Claude sessions sharing an environment can each act as a different user, even when a login script keeps rewriting the environment's token. Overriding a variable doesn't get around the secret host lock below.
-- `send_request` takes `select`, a list of JSONPath queries such as `["$.lists[*].id", "$.total"]`. The body then holds only `{query: matches}`, which keeps large responses small. Secrets in the matches are still masked.
+- `send_request` takes `select`, a list of JSONPath queries such as `["$.lists[*].id", "$.total"]`. The body then holds only `{query: matches}`, which keeps large responses small. Secrets in the matches are still masked. An error response (status 400 or above) comes back whole, with a note, so the error message is never lost.
 - `run_flow` takes `inputs`, variables for that run only. Steps read them as `{{name}}`, or with `flow.get("name")` in scripts. A flow runs once at a time: a second `run_flow` on the same flow is refused until the first one ends.
 
 ## Secrets stay hidden

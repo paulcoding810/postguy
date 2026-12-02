@@ -309,13 +309,15 @@ export function createMcpServer(db: Db): McpServer {
         },
       );
       const hidden = hiddenSecrets(db, env);
-      const body = res.bodyEncoding === 'base64' ? `(binary, ${res.size} bytes, ${res.contentType ?? 'unknown type'})` : select ? selectFrom(res.body, select) : clip(res.body);
+      const selected = select && res.status !== null && res.status < 400;
+      const body = res.bodyEncoding === 'base64' ? `(binary, ${res.size} bytes, ${res.contentType ?? 'unknown type'})` : selected ? selectFrom(res.body, select) : clip(res.body);
       return mask(
         {
           historyId: res.historyId,
           request: res.request,
           status: res.status,
           statusText: res.statusText,
+          ...(select && !selected && res.status !== null && { note: `select was not applied to a ${res.status} response; this is the whole body` }),
           error: res.error,
           timeMs: Math.round(res.timing.totalMs),
           headers: res.headers,
