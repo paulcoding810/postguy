@@ -170,6 +170,40 @@ describe('Claude (MCP) access', () => {
     expect((await tool('send_request', { requestId: ids.echo, variables: { baseUrl: other } })).value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
   });
 
+  it('lets parallel sessions each use the token from their own login, without seeing it', async () => {
+    await allow({ enabled: true, send: true });
+    await h.call('PUT', `/variables/environment/${ids.env}/auth_token`, { value: 'placeholder', isSecret: true });
+    const login = (
+      await h.call('POST', '/requests', {
+        collectionId: ids.collection,
+        name: 'Login',
+        method: 'POST',
+        url: '{{baseUrl}}/auth/login',
+        scripts: { pre: '', post: "pm.environment.set('auth_token', pm.response.json().data.access_token)" },
+      })
+    ).body;
+    const me = (await h.call('POST', '/requests', { collectionId: ids.collection, name: 'Admin', method: 'GET', url: '{{baseUrl}}/users/1002', auth: { type: 'bearer', token: '{{auth_token}}' } })).body;
+    const as = (username: string, password: string) => tool('send_request', { requestId: login.id, body: { mode: 'json', raw: JSON.stringify({ username, password }) } });
+
+    const john = (await as('john', 'secret')).value;
+    const johnToken = JSON.parse((await h.call('GET', `/history/${john.historyId}`)).body.responseBody).data.access_token;
+    await as('admin', 'admin');
+    expect(JSON.stringify(john)).not.toContain(johnToken);
+
+    const fromJohn = { auth_token: { fromHistory: john.historyId, path: '$.data.access_token' } };
+    const asJohn = (await tool('send_request', { requestId: me.id, variables: fromJohn })).value;
+    expect(asJohn.status).toBe(403);
+    expect(JSON.stringify(asJohn)).not.toContain(johnToken);
+    expect((await tool('send_request', { requestId: me.id })).value.status).toBe(200);
+
+    const other = h.mockUrl.replace('127.0.0.1', 'localhost');
+    expect((await tool('send_request', { url: `${other}/echo`, headers: { Authorization: 'Bearer {{auth_token}}' }, variables: fromJohn })).value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
+    expect((await tool('send_request', { requestId: me.id, variables: { auth_token: { fromHistory: john.historyId, path: '$.nope' } } })).error).toMatch(/no text or number at \$\.nope/);
+    await h.call('PATCH', `/environments/${ids.env}`, { mcpBlocked: true });
+    await h.call('PATCH', '/settings/mcp', { requireEnvironment: false });
+    expect((await tool('send_request', { url: `${h.mockUrl}/users/1002`, variables: fromJohn })).error).toMatch(/not available to Claude/);
+  });
+
   it('returns only the selected parts of a JSON response, still masked', async () => {
     await allow({ enabled: true, send: true });
     const { value } = await tool('send_request', { requestId: ids.echo, params: { a: '1' }, select: ['$.query.a', "$.headers['x-api-key']", '$.nothing'] });

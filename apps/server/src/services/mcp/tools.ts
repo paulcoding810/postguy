@@ -30,7 +30,7 @@ const INSTRUCTIONS = `Postguy is the user's API client. Requests live in collect
 (environment, collection, request and global variables) and {{RequestName.path}} references to remembered responses.
 Secret values are always shown as •••••• unless the user allowed it for that environment; write {{name}} in a request and
 Postguy fills it in when sending. Scripts you run see those secrets as •••••• too. Requests carrying a secret are only sent to hosts the user's saved requests already use.
-Use list_requests to find requests, then send_request by id. To act as a particular user without changing the environment (for example when other sessions share it), pass variables to send_request, e.g. {"auth_token": "…"}. Files can only be uploaded from the folder the user allowed. Everything you send is labelled "MCP" in the user's history.
+Use list_requests to find requests, then send_request by id. To act as a particular user without changing the environment (for example when other sessions share it), pass variables to send_request, e.g. {"auth_token": "…"}, or {"auth_token": {"fromHistory": "<your login's historyId>", "path": "$.token"}} when the token is secret. Files can only be uploaded from the folder the user allowed. Everything you send is labelled "MCP" in the user's history.
 Deleting is a separate permission. Every deletion can be undone with restore_change and the changeId it returns;
 tell the user what you deleted.`;
 
@@ -45,6 +45,35 @@ const MAX_NOTED = 500;
 const json = (value: unknown): Result => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
 
 const clip = (text: string | null) => (text && text.length > BODY_LIMIT ? `${text.slice(0, BODY_LIMIT)}… (${text.length - BODY_LIMIT} more characters)` : text);
+
+function callVariables(db: Db, variables: Record<string, string | { fromHistory: string; path: string }>) {
+  const runtime = new Map<string, unknown>();
+  const secretKeys: string[] = [];
+  const hidden: string[] = [];
+  for (const [key, v] of Object.entries(variables)) {
+    if (typeof v === 'string') {
+      runtime.set(key, v);
+      continue;
+    }
+    const entry = getHistoryEntry(db, v.fromHistory);
+    const owner = listEnvironments(db).find((e) => e.id === entry.environmentId);
+    if (owner?.mcpBlocked) throw new HttpError(403, `${key}: history entry ${v.fromHistory} belongs to "${owner.name}", which is not available to Claude`, 'mcp_environment_blocked');
+    let json: unknown;
+    try {
+      json = JSON.parse(entry.responseBody ?? '');
+    } catch {
+      throw new HttpError(422, `${key}: history entry ${v.fromHistory} has no JSON response${entry.truncated ? ' (it was cut short when saved)' : ''}`, 'bad_variable');
+    }
+    const [found] = queryJsonPath(json, v.path);
+    if (typeof found !== 'string' && typeof found !== 'number') throw new HttpError(422, `${key}: no text or number at ${v.path} in history entry ${v.fromHistory}`, 'bad_variable');
+    const value = String(found);
+    if (!value) throw new HttpError(422, `${key}: the value at ${v.path} in history entry ${v.fromHistory} is empty`, 'bad_variable');
+    runtime.set(key, value);
+    secretKeys.push(key);
+    hidden.push(value);
+  }
+  return { runtime, secretKeys, hidden };
+}
 
 function selectFrom(body: string | null, queries: string[]): string {
   let json: unknown;
@@ -280,9 +309,11 @@ export function createMcpServer(db: Db): McpServer {
       ...RequestFields,
       environment: z.string().optional().describe('Name or id. Defaults to the active one unless the user requires it to be named'),
       variables: z
-        .record(z.string(), z.string())
+        .record(z.string(), z.union([z.string(), z.object({ fromHistory: z.string(), path: z.string().min(1) })]))
         .optional()
-        .describe('Variables for this call only, above every other scope, e.g. {"auth_token": "…"}. Nothing is saved, so parallel sessions can act as different users.'),
+        .describe(
+          'Variables for this call only, above every other scope. Nothing is saved, so parallel sessions can act as different users. A value is a string, e.g. {"auth_token": "…"}, or {"fromHistory": historyId, "path": "$.auth_token"} to take it from a response Postguy already has; that value stays hidden from you and is treated as a secret.',
+        ),
       select: z
         .array(z.string().min(1))
         .min(1)
@@ -297,18 +328,19 @@ export function createMcpServer(db: Db): McpServer {
       if (!saved && !patch.url) throw new HttpError(400, 'Give a requestId, or a url for a new request', 'bad_request');
       const base = saved ?? { name: patch.name ?? 'Claude request', method: 'GET', url: '', collectionId: null };
       const def = RequestDefinition.parse({ ...base, ...toPatch(patch, getMcpSettings(db).uploadFolder, saved?.scripts) });
+      const vars = variables && callVariables(db, variables);
       const res = await send(
         db,
         { requestId: saved?.id, collectionId: saved?.collectionId ?? null, environmentId: env?.id ?? null, request: def },
         {
           source: 'mcp',
           guard: secretHostGuard(db, env?.id ?? null),
-          hideFromScripts: hiddenSecrets(db, env),
+          hideFromScripts: [...hiddenSecrets(db, env), ...(vars?.hidden ?? [])],
           fileGuard: uploadGuard(db),
-          ...(variables && { runtime: new Map(Object.entries(variables)) }),
+          ...(vars && { runtime: vars.runtime, secretRuntime: vars.secretKeys }),
         },
       );
-      const hidden = hiddenSecrets(db, env);
+      const hidden = [...hiddenSecrets(db, env), ...(vars?.hidden ?? [])].sort((a, b) => b.length - a.length);
       const selected = select && res.status !== null && res.status < 400;
       const body = res.bodyEncoding === 'base64' ? `(binary, ${res.size} bytes, ${res.contentType ?? 'unknown type'})` : selected ? selectFrom(res.body, select) : clip(res.body);
       return mask(

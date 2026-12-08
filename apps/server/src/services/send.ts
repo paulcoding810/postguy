@@ -58,6 +58,8 @@ export interface SendOptions {
   failOnUnresolved?: boolean;
   /** Values set with `flow.set`; the highest-precedence variables. A flow shares one map across its steps. */
   runtime?: Map<string, unknown>;
+  /** Runtime keys whose values are secrets: masked like any secret and held to the guard's secret check. */
+  secretRuntime?: string[];
   /** Scripts that run after the request's own, e.g. a flow step's. */
   extraScripts?: Scripts;
   /** The name `flow.response(name)` uses for the current response in post scripts; defaults to the request name. */
@@ -176,9 +178,9 @@ function cookieJarFor(db: Db, environmentId: string | null, def: RequestDefiniti
   return { hooks: { store, header: (url) => cookieHeaderFor(db, environmentId, url) }, sent: sent.map((c) => c.value).filter((v) => v.length >= 4) };
 }
 
-function runtimeVarMap(runtime: Map<string, unknown>) {
-  const out: Record<string, { value: string }> = {};
-  for (const [k, v] of runtime) out[k] = { value: typeof v === 'string' ? v : JSON.stringify(v) };
+function runtimeVarMap(runtime: Map<string, unknown>, secret: Set<string>) {
+  const out: Record<string, { value: string; secret?: boolean }> = {};
+  for (const [k, v] of runtime) out[k] = { value: typeof v === 'string' ? v : JSON.stringify(v), ...(secret.has(k) && { secret: true }) };
   return out;
 }
 
@@ -203,6 +205,7 @@ export async function send(db: Db, input: z.output<typeof SendInput>, opts: Send
   const saved = input.requestId ? getRequest(db, input.requestId) : null;
   const collectionId = input.collectionId ?? saved?.collectionId ?? null;
   const runtime = opts.runtime ?? new Map<string, unknown>();
+  const secretRuntime = new Set(opts.secretRuntime);
   const context = () =>
     buildContext(db, {
       collectionId,
@@ -210,7 +213,7 @@ export async function send(db: Db, input: z.output<typeof SendInput>, opts: Send
       environmentId: input.environmentId,
       flowId: opts.flowId,
       responses: opts.responses,
-      runtime: runtimeVarMap(runtime),
+      runtime: runtimeVarMap(runtime, secretRuntime),
     });
   const envTarget = () => {
     const env = context().environmentId;
