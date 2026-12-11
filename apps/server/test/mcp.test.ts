@@ -296,6 +296,18 @@ describe('Claude (MCP) access', () => {
     expect(back.steps).toEqual([{ id: 'login', name: 'Login', kind: 'request', requestId: ids.echo, failOnHttpError: true, scripts: { pre: '', post: "flow.set('ok', true)" } }]);
   });
 
+  it('tells Claude how to run a flow that is already running, and how to keep parallel logins apart', async () => {
+    await allow({ enabled: true, send: true, edit: true });
+    const slow = (await h.call('POST', '/requests', { collectionId: ids.collection, name: 'Slow', method: 'GET', url: `${h.mockUrl}/slow` })).body;
+    const flow = (await tool('create_flow', { name: 'Slow flow', steps: [{ name: 'Slow', requestId: slow.id }] })).value;
+    const first = tool('run_flow', { flowId: flow.id });
+    await new Promise((r) => setTimeout(r, 200));
+    expect((await tool('run_flow', { flowId: flow.id })).error).toMatch(/already running\. Wait for it to finish .* or copy it with get_flow and create_flow/);
+    expect((await first).value.status).toBe('success');
+    const { tools } = await client.listTools();
+    for (const name of ['run_flow', 'create_flow']) expect(tools.find((t) => t.name === name)!.description).toContain('{{Login.data.access_token}}');
+  });
+
   it('inserts a step without taking another step\'s id, script or place, and says when it is left unconnected', async () => {
     await allow({ enabled: true, send: true, edit: true });
     const names = ['Login', 'Get lists', 'Get items', 'Logout'];

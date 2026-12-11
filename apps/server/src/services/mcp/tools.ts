@@ -30,9 +30,12 @@ const INSTRUCTIONS = `Postguy is the user's API client. Requests live in collect
 (environment, collection, request and global variables) and {{RequestName.path}} references to remembered responses.
 Secret values are always shown as •••••• unless the user allowed it for that environment; write {{name}} in a request and
 Postguy fills it in when sending. Scripts you run see those secrets as •••••• too. Requests carrying a secret are only sent to hosts the user's saved requests already use.
-Use list_requests to find requests, then send_request by id. To repeat a sequence of requests, build a flow with create_flow and run it with run_flow. To act as a particular user without changing the environment (for example when other sessions share it), pass variables to send_request, e.g. {"auth_token": "…"}, or {"auth_token": {"fromHistory": "<your login's historyId>", "path": "$.token"}} when the token is secret. Everything you send is labelled "MCP" in the user's history.
+Use list_requests to find requests, then send_request by id. To repeat a sequence of requests, build a flow with create_flow and run it with run_flow; in a flow, later steps should read a login token from the login step's response ({{Login.data.access_token}}) rather than the shared environment, so parallel runs don't use each other's login. To act as a particular user without changing the environment (for example when other sessions share it), pass variables to send_request, e.g. {"auth_token": "…"}, or {"auth_token": {"fromHistory": "<your login's historyId>", "path": "$.token"}} when the token is secret. Everything you send is labelled "MCP" in the user's history.
 Deleting is a separate permission. Every deletion can be undone with restore_change and the changeId it returns;
 tell the user what you deleted.`;
+
+const PARALLEL_RUNS =
+  " Runs that may overlap with other sessions should not pass a login token through the environment, which they share: later steps read it from the login step's response, e.g. {{Login.data.access_token}}, or a step script keeps it for this run with flow.set('auth_token', …).";
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
@@ -495,7 +498,7 @@ export function createMcpServer(db: Db): McpServer {
   tool(
     'run_flow',
     'send',
-    'Runs a flow and waits for it to finish (up to 2 minutes), then returns the run report.',
+    'Runs a flow and waits for it to finish (up to 2 minutes), then returns the run report. A flow runs once at a time; to run the same steps in parallel, copy it with get_flow and create_flow.' + PARALLEL_RUNS,
     {
       flowId: z.string(),
       environment: z.string().optional(),
@@ -506,6 +509,8 @@ export function createMcpServer(db: Db): McpServer {
     },
     async ({ flowId, environment, inputs }) => {
       const env = environmentForAction(db, environment);
+      if (flowIsRunning(flowId))
+        throw new HttpError(409, 'This flow is already running. Wait for it to finish (get_flow_run shows its progress), or copy it with get_flow and create_flow to run the same steps in parallel.', 'busy');
       const exec = runFlow(
         db,
         flowId,
@@ -593,7 +598,7 @@ export function createMcpServer(db: Db): McpServer {
   tool(
     'create_flow',
     'edit',
-    'Saves a new flow: steps that send saved requests or branch on a condition, and the connections between them. Show it to the user with run_flow or get_flow.',
+    'Saves a new flow: steps that send saved requests or branch on a condition, and the connections between them. Show it to the user with run_flow or get_flow.' + PARALLEL_RUNS,
     {
       name: z.string().min(1),
       collectionId: z.string().optional().describe('Collection the flow belongs to'),
