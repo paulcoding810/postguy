@@ -5,7 +5,7 @@ A flow chains saved requests on a canvas, passing values from one response to th
 ## Building a flow
 
 - **Add step** lists your saved requests. Tick several to add them as a chain, in the order you ticked them.
-- Right-click a collection or folder and choose **Create flow from folder** to start from all its requests.
+- Right-click a collection or folder and choose **Run collection** or **Run folder** to run all its requests in order. It saves them as a flow named after the folder, listed under **Flows**, to edit like any other. Running it again reuses that flow and adds the folder's new requests.
 - New steps connect to the previous one. Postguy maps their inputs from earlier responses: a `:id` from `Login.data.user.id`, a bearer token from `Login.data.access_token`. After a first run, **Auto-map inputs** maps values that only exist then.
 - Drag between handles to connect steps. Select a connection and press <kbd>Delete</kbd>, or use its **×**, to remove it.
 - <kbd>⌘Z</kbd> and <kbd>⌘⇧Z</kbd> undo and redo changes on the canvas.
