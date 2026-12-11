@@ -42,6 +42,30 @@ describe('scripts on requests', () => {
     expect(vars.find((v: any) => v.key === 'token').value).toBe(JSON.parse(res.body).data.access_token);
   });
 
+  it('keeps a secret variable secret when a script sets it to undefined, and only unset removes it', async () => {
+    const { req } = await setup();
+    const id = req('Login');
+    const env = (await h.call('POST', '/environments', { name: 'Preprod' })).body;
+    await h.call('POST', `/environments/${env.id}/activate`, {});
+    await h.call('PUT', `/variables/environment/${env.id}`, { variables: [{ key: 'auth_token', value: 'old', isSecret: true }, { key: 'other', value: 'x', isSecret: true }] });
+    const saved = (await h.call('GET', `/requests/${id}`)).body;
+    const send = (post: string) => h.call('POST', '/send', { requestId: id, request: { ...saved, scripts: { pre: '', post } } }).then((r) => r.body);
+    const vars = async () => (await h.call('GET', `/variables/environment/${env.id}?reveal=1`)).body as { key: string; value: string; isSecret: boolean }[];
+
+    const wrong = await send(`pm.environment.set('auth_token', pm.response.json().access_token); env.set('other', null);`);
+    expect(wrong.scripts[0].logs.map((l: any) => [l.level, l.message])).toEqual([
+      ['warn', 'set("auth_token") got undefined, so it is saved empty; unset removes a variable'],
+      ['warn', 'env.set("other") got null, so it is saved empty; env.unset removes a variable'],
+    ]);
+    expect(await vars()).toEqual([expect.objectContaining({ key: 'auth_token', value: '', isSecret: true }), expect.objectContaining({ key: 'other', value: '', isSecret: true })]);
+
+    const token = JSON.parse((await send(`pm.environment.set('auth_token', pm.response.json().data.access_token);`)).body).data.access_token;
+    expect((await vars()).find((v) => v.key === 'auth_token')).toMatchObject({ value: token, isSecret: true });
+
+    await send(`pm.environment.unset('auth_token'); env.unset('other');`);
+    expect(await vars()).toEqual([]);
+  });
+
   it('does not send when a pre-request script throws and masks secrets in logs', async () => {
     const { root, req } = await setup();
     await h.call('PUT', `/variables/collection/${root.id}`, { variables: [{ key: 'baseUrl', value: h.mockUrl }, { key: 'pw', value: 'secret', isSecret: true }] });

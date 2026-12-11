@@ -75,7 +75,7 @@ declare const flow: {
   log(...values: unknown[]): void;
 };
 /** Reads or saves variables in the active environment (globals when none is active) */
-declare const env: { get(key: string): any; set(key: string, value: unknown): void };
+declare const env: { get(key: string): any; set(key: string, value: unknown): void; unset(key: string): void };
 /** Postman compatibility: pm.test, pm.expect, pm.response, pm.request, pm.environment, pm.globals, pm.collectionVariables, pm.variables */
 declare const pm: {
   test(name: string, fn: () => void): void;

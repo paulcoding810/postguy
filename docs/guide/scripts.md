@@ -39,7 +39,7 @@ A failed assertion fails the request, or the step in a flow. A script error stop
 | `flow.get(key)` | Reads a runtime value, or any variable |
 | `flow.assert(condition, message)` | Records a check; false fails the request |
 | `flow.log(...values)` | Writes to the **Tests** tab, or the flow's run log |
-| `env.get(key)`, `env.set(key, value)` | Reads or saves a variable in the active environment, or globals when none is active |
+| `env.get(key)`, `env.set(key, value)`, `env.unset(key)` | Reads, saves or removes a variable in the active environment, or globals when none is active. Saving `undefined` or `null` keeps the variable, secret or not, with an empty value and logs a warning; only `unset` removes it |
 | `request` | Pre-request only: `method`, `url`, `headers`, `body` |
 | `response` | Post-response only: `status`, `headers`, `body`, `timeMs` |
 | `console.log` / `info` / `warn` / `error` | Same as `flow.log` |
@@ -54,7 +54,7 @@ Scripts imported from Postman run as they are:
 
 - `pm.test` and `pm.expect` (chai-style);
 - `pm.response`, `pm.request` (including `pm.request.body.update`) and `pm.cookies`;
-- `pm.environment`, `pm.globals`, `pm.collectionVariables` and `pm.variables`;
+- `pm.environment`, `pm.globals`, `pm.collectionVariables` and `pm.variables`. As in Postman, `set` with `undefined` or `null` (say, a wrong path in the response) keeps the variable and whether it's secret, with an empty value, and logs a warning; only `unset` removes it;
 - the older `postman.*` functions and the `tests["…"]` form.
 
 `postman.setNextRequest` doesn't run; use a [flow](/guide/flows) and its conditions instead. It is noted when importing.

@@ -47,7 +47,11 @@ const flow = Object.freeze({
 });
 const env = Object.freeze({
   get: (key) => __call('envGet', String(key)),
-  set: (key, value) => { __call('envSet', String(key), value === undefined ? null : value); },
+  set: (key, value) => {
+    if (value == null) __log('warn')('env.set("' + key + '") got ' + value + ', so it is saved empty; env.unset removes a variable');
+    __call('envSet', String(key), value == null ? '' : value);
+  },
+  unset: (key) => { __call('envSet', String(key), null); },
 });
 const console = Object.freeze({ log: __log('info'), info: __log('info'), warn: __log('warn'), error: __log('error'), debug: __log('info') });
 const __timers = [];
