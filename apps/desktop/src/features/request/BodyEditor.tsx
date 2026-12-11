@@ -32,7 +32,7 @@ export function beautifyJson(raw: string): string {
 export function BodyEditor({ body, onChange, editorPath, graphql }: { body: Body; onChange: (b: Body) => void; editorPath: string; graphql?: GraphqlOwner }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-1 border-b px-3 py-1.5">
+      <div className="flex h-8 shrink-0 items-center gap-1 border-b px-3">
         {BODY_MODES.map((m) => (
           <button
             key={m}
