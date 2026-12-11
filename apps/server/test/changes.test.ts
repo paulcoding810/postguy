@@ -77,6 +77,29 @@ describe('collection change history', () => {
     expect((await h.call('GET', `/flows/${flow.id}`)).body.steps[0].requestId).toBe(req.id);
   });
 
+  it('links a restored request only to the flow steps that used it, when flows share step ids', async () => {
+    const { col, req } = await setup();
+    const other = await app('POST', '/requests', { collectionId: col.id, name: 'Other', method: 'GET', url: '/other' });
+    const flowFor = async (name: string, requestId: string) => {
+      const f = (await h.call('POST', '/flows', { name })).body;
+      await h.call('PUT', `/flows/${f.id}/graph`, { steps: [{ id: 's1', name: 'Step', kind: 'request', requestId }], connections: [] });
+      return f.id as string;
+    };
+    const usesLogin = await flowFor('Uses login', req.id);
+    const usesOther = await flowFor('Uses other', other.id);
+    await app('DELETE', `/requests/${req.id}`);
+    await app('DELETE', `/requests/${other.id}`);
+    const deletions = (await changes(col.id)).filter((c: any) => c.action === 'delete');
+    const restore = (id: string) => h.call('POST', `/changes/${deletions.find((d: any) => d.entityId === id).id}/restore`, {});
+    const stepOf = async (flowId: string) => (await h.call('GET', `/flows/${flowId}`)).body.steps[0].requestId;
+
+    await restore(req.id);
+    expect(await stepOf(usesLogin)).toBe(req.id);
+    expect(await stepOf(usesOther)).toBeNull();
+    await restore(other.id);
+    expect(await stepOf(usesOther)).toBe(other.id);
+  });
+
   it('restoring an edit leaves examples and flow links as they are now, even after an undelete', async () => {
     const { col, req } = await setup();
     const ex = (await h.call('POST', `/requests/${req.id}/examples`, { name: '200 OK', status: 200, headers: {}, body: '{}' })).body;

@@ -83,7 +83,8 @@ function restoreRequest(db: Db, snap: RequestSnapshot) {
   const have = new Set(examplesOf(db, id).map((e) => e.id));
   copyExamples(db, (kept?.examples ?? []).filter((e) => !have.has(e.id)), id, true);
   const steps = kept?.flowSteps ?? [];
-  if (steps.length) db.update(flowSteps).set({ requestId: id }).where(and(inArray(flowSteps.id, steps.map((s) => s.stepId)), isNull(flowSteps.requestId))).run();
+  for (const s of steps)
+    db.update(flowSteps).set({ requestId: id }).where(and(eq(flowSteps.flowId, s.flowId), eq(flowSteps.id, s.stepId), isNull(flowSteps.requestId))).run();
   replaceVariables(db, 'request', id, snap.variables);
 }
 
