@@ -386,7 +386,8 @@ function Editor({ flowId, initial }: { flowId: string; initial: FlowDetail }) {
   const saveMeta = async (patch: { name?: string; settings?: { stopOnError: boolean } }) => {
     try {
       const f = await api('PATCH /flows/:id', { params: { id: flowId }, body: patch });
-      qc.setQueryData<FlowDetail>(flowKeys.flow(flowId), (old) => (old ? { ...old, name: f.name, settings: f.settings } : old));
+      syncedAt.current = Math.max(syncedAt.current, f.updatedAt);
+      qc.setQueryData<FlowDetail>(flowKeys.flow(flowId), (old) => (old ? { ...old, name: f.name, settings: f.settings, updatedAt: f.updatedAt } : old));
       qc.invalidateQueries({ queryKey: flowKeys.list });
       if (patch.name) {
         warnIfNameTaken(qc, flowId, f.name);
