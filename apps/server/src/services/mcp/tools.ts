@@ -188,9 +188,9 @@ function requestFields(folder: string | null) {
         raw: z.string().optional(),
         form: z.record(z.string(), z.string()).optional().describe('Text fields (urlencoded or form); with files, give the text fields too, since the form is replaced'),
         files: z
-          .record(z.string(), z.string())
+          .record(z.string(), z.union([z.string(), z.array(z.string()).min(1).max(20)]))
           .optional()
-          .describe(`Form mode: field name → file path. ${uploadNote(folder)}`),
+          .describe(`Form mode: field name → file path, or a list of paths to send several files under one name, e.g. {"files": ["a.jpg", "b.pdf"]}. ${uploadNote(folder)}`),
         file: z.string().optional().describe(`Binary mode: path of the file to send. ${uploadNote(folder)}`),
       })
       .optional(),
@@ -207,7 +207,7 @@ type RequestPatch = {
   url?: string;
   headers?: Record<string, string>;
   params?: Record<string, string>;
-  body?: { mode: BodyMode; raw?: string; form?: Record<string, string>; files?: Record<string, string>; file?: string };
+  body?: { mode: BodyMode; raw?: string; form?: Record<string, string>; files?: Record<string, string | string[]>; file?: string };
   scripts?: { pre?: string; post?: string };
 };
 
@@ -218,7 +218,7 @@ function toPatch(p: RequestPatch, folder: string | null = null, current?: { pre:
   const b = p.body;
   if (b?.files && Object.keys(b.files).length && b.mode !== 'form') throw new HttpError(400, `files only go in a form body (mode: "form"), not "${b.mode}"`, 'bad_request');
   if (b?.file !== undefined && b.mode !== 'binary') throw new HttpError(400, `file only goes in a binary body (mode: "binary"), not "${b.mode}"`, 'bad_request');
-  const form = b && [...(kvs(b.form) ?? []), ...Object.entries(b.files ?? {}).map(([key, path]) => ({ id: newId(8), key, value: '', enabled: true, type: 'file' as const, src: inFolder(path, folder) }))];
+  const form = b && [...(kvs(b.form) ?? []), ...Object.entries(b.files ?? {}).flatMap(([key, paths]) => (Array.isArray(paths) ? paths : [paths]).map((path) => ({ id: newId(8), key, value: '', enabled: true, type: 'file' as const, src: inFolder(path, folder) })))];
   return {
     ...(p.name !== undefined && { name: p.name }),
     ...(p.method !== undefined && { method: p.method }),

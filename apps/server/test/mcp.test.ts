@@ -838,6 +838,22 @@ describe('Claude (MCP) file uploads', () => {
     expect(last).toBe('email\nann@x.test\n');
   });
 
+  it('sends several files under one field name, each checked against the upload folder', async () => {
+    await allow({ enabled: true, read: true, send: true });
+    await h.call('PATCH', '/settings/mcp', { uploadFolder: dir });
+    writeFileSync(join(dir, 'b.txt'), 'second file');
+    const res = await tool('send_request', { url: sinkUrl, method: 'POST', body: { mode: 'form', form: { note: 'hi' }, files: { files: ['users.csv', 'b.txt'] } } });
+    expect(res.value.status).toBe(200);
+    expect(last!.match(/name="files"/g)).toHaveLength(2);
+    expect(last).toContain('ann@x.test');
+    expect(last).toContain('second file');
+
+    last = null;
+    const mixed = await tool('send_request', { url: sinkUrl, method: 'POST', body: { mode: 'form', files: { files: ['users.csv', join(outside, 'private.txt')] } } });
+    expect(mixed.value.error.code).toBe('FILE_NOT_ALLOWED');
+    expect(last).toBeNull();
+  });
+
   it('tells Claude where the upload folder is, or that there is none', async () => {
     const describeFiles = async () => {
       const c = await connect();
