@@ -174,9 +174,10 @@ function buildGraph(db: Db, steps: StepSpec[], ids: string[], connections: z.inf
     placed.push(s.position);
   }
   const graph = FlowGraphInput.parse({ steps: built, connections: connections.map((c) => ({ id: newId(8), source: c.from, target: c.to, handle: c.when })) });
-  const issues = validateGraph(graph).map((i) => i.message);
-  const blocking = issues.find((m) => /missing step|connect to itself|cycle|named/.test(m));
-  if (blocking) throw new HttpError(422, `Not saved: ${blocking}`, 'invalid_flow');
+  const found = validateGraph(graph);
+  const blocking = found.find((i) => i.structural);
+  if (blocking) throw new HttpError(422, `Not saved: ${blocking.message}`, 'invalid_flow');
+  const issues = found.map((i) => i.message);
   const targets = new Set(graph.connections.map((c) => c.target));
   for (const s of graph.steps.filter((st) => !targets.has(st.id)).slice(1))
     issues.push(`Step "${s.name}" has no incoming connection, so it doesn't run after any other step; pass connections to place it.`);

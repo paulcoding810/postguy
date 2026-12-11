@@ -344,6 +344,14 @@ describe('Claude (MCP) access', () => {
     for (const name of ['run_flow', 'create_flow']) expect(tools.find((t) => t.name === name)!.description).toContain('{{Login.data.access_token}}');
   });
 
+  it('saves a flow with warnings whatever its steps are called, and still refuses broken ones', async () => {
+    await allow({ enabled: true, send: true, edit: true });
+    const saved = (await tool('create_flow', { name: 'Names', steps: [{ name: 'Empty recycle bin', kind: 'condition', expression: '1 ==' }, { name: 'Unnamed', requestId: ids.echo }] })).value;
+    expect(saved.issues).toEqual(['Condition "Empty recycle bin": Unexpected end of expression']);
+    expect((await tool('update_flow', { id: saved.id, name: 'Renamed' })).value.name).toBe('Renamed');
+    expect((await tool('create_flow', { name: 'Twice', steps: [{ name: 'Same', requestId: ids.echo }, { name: 'same', requestId: ids.echo }] })).error).toMatch(/Not saved: Two steps are named/);
+  });
+
   it('undoes a flow edit even after a request the old version used was deleted, and says how to link it again', async () => {
     await allow({ enabled: true, send: true, edit: true });
     const r1 = (await h.call('POST', '/requests', { collectionId: ids.collection, name: 'R1', method: 'GET', url: '/r1' })).body;

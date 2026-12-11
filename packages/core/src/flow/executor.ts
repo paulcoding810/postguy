@@ -35,6 +35,8 @@ export function topoOrder(graph: FlowGraph): FlowStep[] | null {
 export interface GraphIssue {
   stepId?: string;
   message: string;
+  /** True when the graph can't be saved as it is: a dangling or looping connection, or two steps with one name. */
+  structural?: boolean;
 }
 
 export function validateGraph(graph: FlowGraph): GraphIssue[] {
@@ -44,7 +46,7 @@ export function validateGraph(graph: FlowGraph): GraphIssue[] {
   const ids = new Set(graph.steps.map((s) => s.id));
   for (const s of graph.steps) {
     const key = s.name.trim().toLowerCase();
-    if (names.has(key)) issues.push({ stepId: s.id, message: `Two steps are named "${s.name}"; references need unique names` });
+    if (names.has(key)) issues.push({ stepId: s.id, message: `Two steps are named "${s.name}"; references need unique names`, structural: true });
     names.set(key, s.id);
     if (s.kind === 'request' && !s.requestId) issues.push({ stepId: s.id, message: `Step "${s.name}" has no request` });
     if (s.kind === 'condition') {
@@ -58,10 +60,10 @@ export function validateGraph(graph: FlowGraph): GraphIssue[] {
     }
   }
   for (const c of graph.connections) {
-    if (!ids.has(c.source) || !ids.has(c.target)) issues.push({ message: 'A connection points to a missing step' });
-    if (c.source === c.target) issues.push({ stepId: c.source, message: 'A step cannot connect to itself' });
+    if (!ids.has(c.source) || !ids.has(c.target)) issues.push({ message: 'A connection points to a missing step', structural: true });
+    if (c.source === c.target) issues.push({ stepId: c.source, message: 'A step cannot connect to itself', structural: true });
   }
-  if (graph.steps.length && !topoOrder(graph)) issues.push({ message: 'The flow has a cycle; connections must not loop back' });
+  if (graph.steps.length && !topoOrder(graph)) issues.push({ message: 'The flow has a cycle; connections must not loop back', structural: true });
   return issues;
 }
 
