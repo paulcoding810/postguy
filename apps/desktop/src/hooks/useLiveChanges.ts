@@ -25,8 +25,8 @@ export async function refreshCleanTabs() {
 
 /**
  * Listens for workspace changes made outside this window (Claude over MCP, scripts using the API,
- * another window) and reloads what they may have touched. Open flow graphs are left alone: the
- * editor holds their unsaved state.
+ * another window) and reloads what they may have touched. An open flow editor takes the reloaded
+ * flow only when it has no unsaved edits of its own.
  */
 export function useLiveChanges() {
   React.useEffect(() => {
@@ -35,7 +35,7 @@ export function useLiveChanges() {
     const refresh = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
-        void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'flow' });
+        void queryClient.invalidateQueries();
         void refreshCleanTabs();
       }, 250);
     };

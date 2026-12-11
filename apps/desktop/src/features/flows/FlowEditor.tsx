@@ -55,7 +55,7 @@ function issueFor(step: FlowStep, steps: FlowStep[]): string | null {
   return null;
 }
 
-function Editor({ flowId, initial }: { flowId: string; initial: FlowGraph & { name: string; settings: { stopOnError: boolean } } }) {
+function Editor({ flowId, initial }: { flowId: string; initial: FlowDetail }) {
   const qc = useQueryClient();
   const theme = useResolvedTheme();
   const rf = useReactFlow();
@@ -81,6 +81,9 @@ function Editor({ flowId, initial }: { flowId: string; initial: FlowGraph & { na
     setSelectedEdge(null);
     setSelected((id) => (id && g.steps.some((s) => s.id === id) ? id : null));
   });
+  /** The newest server version this editor has loaded or saved; a newer one came from outside (e.g. Claude). */
+  const syncedAt = React.useRef(initial.updatedAt);
+  const adopting = React.useRef(false);
   const saveTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const savePromise = React.useRef<Promise<void>>(Promise.resolve());
   const firstRender = React.useRef(true);
@@ -98,7 +101,8 @@ function Editor({ flowId, initial }: { flowId: string; initial: FlowGraph & { na
     setSaving('saving');
     savePromise.current = savePromise.current
       .then(() => api('PUT /flows/:id/graph', { params: { id: flowId }, body: graphRef.current }))
-      .then(() => {
+      .then((saved) => {
+        syncedAt.current = Math.max(syncedAt.current, saved.updatedAt);
         setSaving('saved');
         qc.invalidateQueries({ queryKey: ['flow-sources', flowId] });
         qc.invalidateQueries({ queryKey: ['preview'] });
@@ -116,8 +120,27 @@ function Editor({ flowId, initial }: { flowId: string; initial: FlowGraph & { na
   }, [graph, flowId, qc]);
 
   React.useEffect(() => {
+    if (initial.updatedAt <= syncedAt.current || saving !== 'saved') return;
+    syncedAt.current = initial.updatedAt;
+    const g = { steps: initial.steps, connections: initial.connections };
+    adopting.current = true;
+    history.reset(g);
+    graphRef.current = g;
+    setGraph(g);
+    setStopOnError(initial.settings.stopOnError);
+    setSelectedEdge(null);
+    setSelected((id) => (id && g.steps.some((st) => st.id === id) ? id : null));
+    toast.info('This flow was changed outside this window', { description: 'Showing the latest version.' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial, saving]);
+
+  React.useEffect(() => {
     if (firstRender.current) {
       firstRender.current = false;
+      return;
+    }
+    if (adopting.current) {
+      adopting.current = false;
       return;
     }
     setSaving('saving');

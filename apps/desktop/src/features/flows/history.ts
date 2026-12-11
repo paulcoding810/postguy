@@ -60,6 +60,15 @@ export function useGraphHistory(graph: FlowGraph, apply: (g: FlowGraph) => void)
     rerender();
   }, []);
 
+  /** Starts over from a graph saved elsewhere, so undo can't bring back the version it replaced. */
+  const reset = React.useCallback((g: FlowGraph) => {
+    past.current = [];
+    future.current = [];
+    last.current = g;
+    lastAt.current = 0;
+    rerender();
+  }, []);
+
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || isTyping(e.target)) return;
@@ -76,5 +85,5 @@ export function useGraphHistory(graph: FlowGraph, apply: (g: FlowGraph) => void)
     return () => window.removeEventListener('keydown', onKey);
   }, [undo, redo]);
 
-  return { undo, redo, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
+  return { undo, redo, reset, canUndo: past.current.length > 0, canRedo: future.current.length > 0 };
 }
