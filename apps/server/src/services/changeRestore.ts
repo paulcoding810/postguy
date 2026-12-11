@@ -154,15 +154,20 @@ export function restoreChange(db: Db, id: string): { message: string } {
     if (!current) throw new HttpError(409, `The flow "${snap.name}" no longer exists.`, 'gone');
     if (flowIsRunning(snap.id)) throw new HttpError(409, `"${snap.name}" is running; stop it first.`, 'busy');
     const collectionId = snap.collectionId && exists(db, collections, snap.collectionId) ? snap.collectionId : current.collectionId;
+    const orphaned = snap.steps.filter((st) => st.requestId && !exists(db, requests, st.requestId));
+    const steps = snap.steps.map((st) => (orphaned.includes(st) ? { ...st, requestId: null } : st));
     db.transaction(() =>
       withSource('restore', () => {
         updateFlow(db, snap.id, { name: snap.name, description: snap.description, collectionId, settings: snap.settings });
-        saveGraph(db, snap.id, { steps: snap.steps, connections: snap.connections });
+        saveGraph(db, snap.id, { steps, connections: snap.connections });
       }),
     );
     const after = flowSnapshot(db, snap.id)!;
     recordChange(db, { rootId: flowRoot(db, after), entityType: 'flow', entityId: snap.id, label: after.name, action: 'update', before: current, after });
-    return { message: `Restored the earlier version of the flow "${snap.name}".` };
+    const missing = orphaned.length
+      ? ` ${orphaned.map((st) => `"${st.name}"`).join(', ')} used ${orphaned.length === 1 ? 'a request that was' : 'requests that were'} deleted since, so ${orphaned.length === 1 ? 'it has' : 'they have'} no request now. To link ${orphaned.length === 1 ? 'it' : 'them'} again, bring the request back from Change history, then restore this change again.`
+      : '';
+    return { message: `Restored the earlier version of the flow "${snap.name}".${missing}` };
   }
   if (change.entityType === 'active-environment') {
     const was = before as { id: string; name: string } | null;

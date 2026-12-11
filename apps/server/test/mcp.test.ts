@@ -344,6 +344,24 @@ describe('Claude (MCP) access', () => {
     for (const name of ['run_flow', 'create_flow']) expect(tools.find((t) => t.name === name)!.description).toContain('{{Login.data.access_token}}');
   });
 
+  it('undoes a flow edit even after a request the old version used was deleted, and says how to link it again', async () => {
+    await allow({ enabled: true, send: true, edit: true });
+    const r1 = (await h.call('POST', '/requests', { collectionId: ids.collection, name: 'R1', method: 'GET', url: '/r1' })).body;
+    const flow = (await tool('create_flow', { name: 'Orig', steps: [{ name: 'Step R1', requestId: r1.id }] })).value;
+    const edit = (await tool('update_flow', { id: flow.id, name: 'New', steps: [{ name: 'Step R2', requestId: ids.echo }] })).value;
+    await h.call('DELETE', `/requests/${r1.id}`);
+
+    const undo = (await tool('restore_change', { changeId: edit.changeId })).value;
+    expect(undo.message).toMatch(/Restored the earlier version of the flow "Orig"\. "Step R1" used a request that was deleted since, so it has no request now\./);
+    const back = (await tool('get_flow', { id: flow.id })).value;
+    expect(back).toMatchObject({ name: 'Orig', steps: [{ name: 'Step R1', requestId: null }] });
+
+    const deletion = (await h.call('GET', '/activity?kinds=change')).body.items.find((i: any) => i.change.entityId === r1.id && i.change.action === 'delete');
+    await h.call('POST', `/changes/${deletion.change.id}/restore`, {});
+    await tool('restore_change', { changeId: edit.changeId });
+    expect((await tool('get_flow', { id: flow.id })).value.steps[0].requestId).toBe(r1.id);
+  });
+
   it('inserts a step without taking another step\'s id, script or place, and says when it is left unconnected', async () => {
     await allow({ enabled: true, send: true, edit: true });
     const names = ['Login', 'Get lists', 'Get items', 'Logout'];
