@@ -5,6 +5,7 @@ import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import GraphqlWorker from 'monaco-graphql/esm/graphql.worker.js?worker';
 import { initializeMode } from 'monaco-graphql/esm/initialize.js';
+import { jsonProblems } from './jsonLint';
 import { openExternal } from './openExternal';
 
 self.MonacoEnvironment = {
@@ -38,6 +39,34 @@ monaco.typescript.javascriptDefaults.setCompilerOptions({
 });
 monaco.typescript.javascriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false, diagnosticCodesToIgnore: [1108, 2304] });
 monaco.typescript.javascriptDefaults.setEagerModelSync(true);
+
+monaco.json.jsonDefaults.setDiagnosticsOptions({ validate: false });
+
+const JSON_OWNER = 'postguy-json';
+function lintJson(model: monaco.editor.ITextModel) {
+  if (model.isDisposed()) return;
+  const problems = model.getLanguageId() === 'json' ? jsonProblems(model.getValue()) : [];
+  monaco.editor.setModelMarkers(
+    model,
+    JSON_OWNER,
+    problems.map((p) => {
+      const start = model.getPositionAt(p.offset);
+      const end = model.getPositionAt(p.offset + p.length);
+      return { severity: monaco.MarkerSeverity.Error, message: p.message, startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column };
+    }),
+  );
+}
+monaco.editor.onDidCreateModel((model) => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const later = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => lintJson(model), 250);
+  };
+  lintJson(model);
+  model.onDidChangeContent(later);
+  model.onDidChangeLanguage(() => lintJson(model));
+  model.onWillDispose(() => timer && clearTimeout(timer));
+});
 
 let skipLinksUntil = 0;
 /** Keeps Monaco from opening a link under the pointer, for a ⌘-click that opened the variable popup instead. */
