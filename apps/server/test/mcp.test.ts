@@ -837,6 +837,22 @@ describe('Claude (MCP) file uploads', () => {
     expect(res.value.status).toBe(200);
     expect(last).toBe('email\nann@x.test\n');
   });
+
+  it('tells Claude where the upload folder is, or that there is none', async () => {
+    const describeFiles = async () => {
+      const c = await connect();
+      const { tools } = await c.listTools();
+      const files = (tools.find((t) => t.name === 'send_request')!.inputSchema as any).properties.body.properties.files.description;
+      const instructions = c.getInstructions();
+      await c.close();
+      return { files, instructions };
+    };
+    expect((await describeFiles()).instructions).toMatch(/No upload folder is set/);
+    await h.call('PATCH', '/settings/mcp', { uploadFolder: dir });
+    const now = await describeFiles();
+    expect(now.files).toContain(`inside the upload folder ${dir}`);
+    expect(now.instructions).toContain(`Copy a file there first`);
+  });
 });
 
 describe('Claude (MCP) and pm.sendRequest', () => {

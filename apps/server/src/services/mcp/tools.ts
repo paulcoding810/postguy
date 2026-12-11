@@ -30,7 +30,7 @@ const INSTRUCTIONS = `Postguy is the user's API client. Requests live in collect
 (environment, collection, request and global variables) and {{RequestName.path}} references to remembered responses.
 Secret values are always shown as •••••• unless the user allowed it for that environment; write {{name}} in a request and
 Postguy fills it in when sending. Scripts you run see those secrets as •••••• too. Requests carrying a secret are only sent to hosts the user's saved requests already use.
-Use list_requests to find requests, then send_request by id. To repeat a sequence of requests, build a flow with create_flow and run it with run_flow. To act as a particular user without changing the environment (for example when other sessions share it), pass variables to send_request, e.g. {"auth_token": "…"}, or {"auth_token": {"fromHistory": "<your login's historyId>", "path": "$.token"}} when the token is secret. Files can only be uploaded from the folder the user allowed. Everything you send is labelled "MCP" in the user's history.
+Use list_requests to find requests, then send_request by id. To repeat a sequence of requests, build a flow with create_flow and run it with run_flow. To act as a particular user without changing the environment (for example when other sessions share it), pass variables to send_request, e.g. {"auth_token": "…"}, or {"auth_token": {"fromHistory": "<your login's historyId>", "path": "$.token"}} when the token is secret. Everything you send is labelled "MCP" in the user's history.
 Deleting is a separate permission. Every deletion can be undone with restore_change and the changeId it returns;
 tell the user what you deleted.`;
 
@@ -168,26 +168,38 @@ function selectFrom(body: string | null, queries: string[]): string {
 const kvs = (record: Record<string, string> | undefined): KeyValue[] | undefined =>
   record && Object.entries(record).map(([key, value]) => ({ id: newId(8), key, value, enabled: true }));
 
-const RequestFields = {
-  name: z.string().min(1).optional(),
-  method: z.enum(HTTP_METHODS).optional(),
-  url: z.string().optional().describe('May use {{variables}}, e.g. {{baseUrl}}/users/{{userId}}'),
-  headers: z.record(z.string(), z.string()).optional().describe('Replaces all headers'),
-  params: z.record(z.string(), z.string()).optional().describe('Query parameters; replaces all'),
-  body: z
-    .object({
-      mode: z.enum(['none', 'json', 'text', 'urlencoded', 'form', 'binary']),
-      raw: z.string().optional(),
-      form: z.record(z.string(), z.string()).optional().describe('Text fields (urlencoded or form)'),
-      files: z.record(z.string(), z.string()).optional().describe('Form mode: field name → file path inside the upload folder the user allowed'),
-      file: z.string().optional().describe('Binary mode: path of the file to send, inside the upload folder'),
-    })
-    .optional(),
-  scripts: z
-    .object({ pre: z.string().optional(), post: z.string().optional() })
-    .optional()
-    .describe('Pre-request and post-response scripts (Postman pm.* API); a script left out stays as it is. Secrets read in scripts are ••••••.'),
-};
+/** Where Claude may upload from, said where it reads the file fields, so it needn't ask. */
+function uploadNote(folder: string | null): string {
+  return folder
+    ? `Files must be inside the upload folder ${folder}; paths may be relative to it. Copy a file there first if it is elsewhere.`
+    : 'No upload folder is set, so files cannot be uploaded; ask the user to choose one in Postguy (Settings → Claude → Upload folder).';
+}
+
+function requestFields(folder: string | null) {
+  return {
+    name: z.string().min(1).optional(),
+    method: z.enum(HTTP_METHODS).optional(),
+    url: z.string().optional().describe('May use {{variables}}, e.g. {{baseUrl}}/users/{{userId}}'),
+    headers: z.record(z.string(), z.string()).optional().describe('Replaces all headers'),
+    params: z.record(z.string(), z.string()).optional().describe('Query parameters; replaces all'),
+    body: z
+      .object({
+        mode: z.enum(['none', 'json', 'text', 'urlencoded', 'form', 'binary']),
+        raw: z.string().optional(),
+        form: z.record(z.string(), z.string()).optional().describe('Text fields (urlencoded or form); with files, give the text fields too, since the form is replaced'),
+        files: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe(`Form mode: field name → file path. ${uploadNote(folder)}`),
+        file: z.string().optional().describe(`Binary mode: path of the file to send. ${uploadNote(folder)}`),
+      })
+      .optional(),
+    scripts: z
+      .object({ pre: z.string().optional(), post: z.string().optional() })
+      .optional()
+      .describe('Pre-request and post-response scripts (Postman pm.* API); a script left out stays as it is. Secrets read in scripts are ••••••.'),
+  };
+}
 type BodyMode = 'none' | 'json' | 'text' | 'urlencoded' | 'form' | 'binary';
 type RequestPatch = {
   name?: string;
@@ -261,7 +273,9 @@ function flatten(nodes: CollectionTreeNode[], path: string[] = []): { id: string
 
 /** The tools Claude sees. Each call checks the user's current permission, so changes in Postguy apply at once. */
 export function createMcpServer(db: Db): McpServer {
-  const server = new McpServer({ name: 'postguy', version: VERSION }, { instructions: INSTRUCTIONS });
+  const folder = getMcpSettings(db).uploadFolder;
+  const fields = requestFields(folder);
+  const server = new McpServer({ name: 'postguy', version: VERSION }, { instructions: `${INSTRUCTIONS}\n${uploadNote(folder)}` });
 
   const tool = <S extends z.ZodRawShape>(
     name: string,
@@ -386,7 +400,7 @@ export function createMcpServer(db: Db): McpServer {
     'Sends a saved request (optionally with changes) or a new one, and returns the response, test results and script logs. Uses the given or active environment.',
     {
       requestId: z.string().optional(),
-      ...RequestFields,
+      ...fields,
       environment: z.string().optional().describe('Name or id. Defaults to the active one unless the user requires it to be named'),
       variables: z
         .record(z.string(), z.union([z.string(), z.object({ fromHistory: z.string(), path: z.string().min(1) })]))
@@ -478,7 +492,7 @@ export function createMcpServer(db: Db): McpServer {
     'create_request',
     'edit',
     'Saves a new request in a collection or folder.',
-    { collectionId: z.string(), ...RequestFields, name: z.string().min(1), url: z.string() },
+    { collectionId: z.string(), ...fields, name: z.string().min(1), url: z.string() },
     ({ collectionId, ...patch }) => {
       const env = environmentFor(db);
       const def = RequestDefinition.parse({ method: 'GET', ...toPatch(patch, getMcpSettings(db).uploadFolder) });
@@ -486,7 +500,7 @@ export function createMcpServer(db: Db): McpServer {
     },
   );
 
-  tool('update_request', 'edit', 'Changes a saved request. Only the given fields change; headers and params replace the existing ones.', { id: z.string(), ...RequestFields }, ({ id, ...patch }) => {
+  tool('update_request', 'edit', 'Changes a saved request. Only the given fields change; headers and params replace the existing ones.', { id: z.string(), ...fields }, ({ id, ...patch }) => {
     const env = environmentFor(db);
     const changes = toPatch(patch, getMcpSettings(db).uploadFolder, getRequest(db, id).scripts);
     const r = updateRequest(db, id, changes.body ? { ...changes, body: approveFiles(db, changes.body as SavedBody) } : changes);
