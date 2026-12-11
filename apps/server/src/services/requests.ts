@@ -13,6 +13,7 @@ import { getCollection } from './collections.ts';
 import { recordChange, requestSnapshot, rootIdOf } from './changelog.ts';
 import { copyExamples, examplesOf } from './examples.ts';
 import { deleteScripts, loadScripts, saveScripts } from './scripts.ts';
+import { retireSecretsOf } from './variables.ts';
 
 export function getRequest(db: Db, id: string): SavedRequest {
   const row = db.select().from(requests).where(eq(requests.id, id)).get();
@@ -93,6 +94,7 @@ export function deleteRequest(db: Db, id: string): void {
   getRequest(db, id);
   const before = requestSnapshot(db, id, true)!;
   recordChange(db, { rootId: rootIdOf(db, before.request.collectionId), entityType: 'request', entityId: id, label: before.request.name, action: 'delete', before, after: null });
+  retireSecretsOf(db, 'request', [id]);
   db.transaction((tx) => {
     tx.delete(variables).where(and(eq(variables.scope, 'request'), eq(variables.ownerId, id))).run();
     tx.delete(requests).where(eq(requests.id, id)).run();

@@ -10,7 +10,7 @@ import { getTree } from '../collections.ts';
 import { buildContext } from '../context.ts';
 import { activeEnvironment, getEnvironment, listEnvironments } from '../environments.ts';
 import { getRequest } from '../requests.ts';
-import { getMcpSettings, untrustedHosts } from '../settings.ts';
+import { getMcpSettings, retiredSecrets, untrustedHosts } from '../settings.ts';
 import { listVariables } from '../variables.ts';
 
 export type Permission = 'read' | 'send' | 'edit' | 'delete';
@@ -84,7 +84,7 @@ export function hiddenSecrets(db: Db, environment: Environment | null): string[]
     .map((v) => v.value);
   const auths = [...db.select({ auth: requests.auth }).from(requests).all(), ...db.select({ auth: collections.auth }).from(collections).all()];
   const literal = auths.flatMap((a) => authSecretValues(a.auth)).filter((v) => v.length >= MIN_LITERAL && !v.includes('{{'));
-  return [...new Set([...fromVars, ...literal])].sort((a, b) => b.length - a.length);
+  return [...new Set([...fromVars, ...literal, ...retiredSecrets(db)])].sort((a, b) => b.length - a.length);
 }
 
 /** Replaces secret values inside the strings of a JSON-able value, and hides auth credentials. */

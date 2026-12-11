@@ -19,6 +19,26 @@ export function updateMcpSettings(db: Db, patch: z.output<typeof UpdateMcpSettin
 }
 
 const UNTRUSTED = 'mcpUntrustedHosts';
+const RETIRED = 'retiredSecrets';
+const KEEP_RETIRED = 500;
+const MIN_RETIRED = 4;
+
+/** Values secrets held before they were changed or removed; old responses may still contain them. */
+export function retiredSecrets(db: Db): string[] {
+  const row = db.select().from(appSettings).where(eq(appSettings.key, RETIRED)).get();
+  return Array.isArray(row?.value) ? (row.value as string[]) : [];
+}
+
+export function retireSecrets(db: Db, values: Iterable<string>) {
+  const add = [...values].filter((v) => v.length >= MIN_RETIRED);
+  if (!add.length) return;
+  const kept = retiredSecrets(db).filter((v) => !add.includes(v));
+  const value = [...kept, ...new Set(add)].slice(-KEEP_RETIRED);
+  db.insert(appSettings)
+    .values({ key: RETIRED, value, updatedAt: Date.now() })
+    .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: Date.now() } })
+    .run();
+}
 
 /** Hosts that appeared only through Claude's edits; secrets don't go there until the user sends there. */
 export function untrustedHosts(db: Db): Set<string> {

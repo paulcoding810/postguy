@@ -12,6 +12,7 @@ import { collections, requests, scripts as scriptsTable, variables } from '../db
 import { badRequest, notFound } from '../lib/errors.ts';
 import { collectionSnapshot, recordChange, rootIdOf } from './changelog.ts';
 import { deleteScripts, loadScripts, saveScripts } from './scripts.ts';
+import { retireSecretsOf } from './variables.ts';
 
 export function getCollection(db: Db, id: string): Collection {
   const row = db.select().from(collections).where(eq(collections.id, id)).get();
@@ -129,6 +130,8 @@ export function deleteCollection(db: Db, id: string): void {
   recordChange(db, { rootId: doomed.parentId ? rootIdOf(db, doomed.parentId) : id, entityType: 'collection', entityId: id, label: doomed.name, action: 'delete', before, after: null });
   const ids = subtreeIds(db, id);
   const reqIds = db.select({ id: requests.id }).from(requests).where(inArray(requests.collectionId, ids)).all().map((r) => r.id);
+  retireSecretsOf(db, 'collection', ids);
+  retireSecretsOf(db, 'request', reqIds);
   db.transaction((tx) => {
     tx.delete(variables).where(and(eq(variables.scope, 'collection'), inArray(variables.ownerId, ids))).run();
     if (reqIds.length) tx.delete(variables).where(and(eq(variables.scope, 'request'), inArray(variables.ownerId, reqIds))).run();

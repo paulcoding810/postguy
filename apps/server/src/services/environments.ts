@@ -4,7 +4,7 @@ import { environmentToPostman, isPostmanEnvironment, postmanToEnvironment } from
 import type { Db } from '../db/client.ts';
 import { cookies, environments, variables } from '../db/schema.ts';
 import { badRequest, notFound } from '../lib/errors.ts';
-import { listVariables, replaceVariables } from './variables.ts';
+import { listVariables, replaceVariables, retireSecretsOf } from './variables.ts';
 import { ENVIRONMENTS_ROOT, recordChange } from './changelog.ts';
 
 export function listEnvironments(db: Db): Environment[] {
@@ -61,6 +61,7 @@ export function updateEnvironment(
 export function deleteEnvironment(db: Db, id: string): void {
   const env = getEnvironment(db, id);
   if (env.kind === 'global') throw badRequest('The global environment cannot be deleted');
+  retireSecretsOf(db, 'environment', [id]);
   db.transaction((tx) => {
     tx.delete(variables).where(and(eq(variables.scope, 'environment'), eq(variables.ownerId, id))).run();
     tx.delete(cookies).where(eq(cookies.jar, id)).run();

@@ -170,6 +170,31 @@ describe('Claude (MCP) access', () => {
     expect((await tool('send_request', { requestId: ids.echo, variables: { baseUrl: other } })).value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
   });
 
+  it("keeps a secret's earlier values hidden after a login replaces it", async () => {
+    await allow({ enabled: true, send: true });
+    await h.call('PUT', `/variables/environment/${ids.env}/auth_token`, { value: 'placeholder', isSecret: true });
+    const login = (
+      await h.call('POST', '/requests', {
+        collectionId: ids.collection,
+        name: 'Login',
+        method: 'POST',
+        url: '{{baseUrl}}/auth/login',
+        body: { mode: 'json', raw: '{"username":"john","password":"secret"}' },
+        scripts: { pre: '', post: "pm.environment.set('auth_token', pm.response.json().data.access_token)" },
+      })
+    ).body;
+    const first = (await tool('send_request', { requestId: login.id })).value.historyId;
+    const firstToken = JSON.parse((await h.call('GET', `/history/${first}`)).body.responseBody).data.access_token;
+    await tool('send_request', { requestId: login.id });
+    const entry = JSON.stringify((await tool('get_history_entry', { id: first })).value);
+    expect(entry).not.toContain(firstToken);
+    expect(entry).toContain('"access_token\\":\\"••••••\\"');
+
+    await h.call('DELETE', `/environments/${ids.env}`);
+    await allow({ enabled: true, send: true, requireEnvironment: false });
+    expect(JSON.stringify((await tool('get_history_entry', { id: first })).value)).not.toContain(firstToken);
+  });
+
   it('lets parallel sessions each use the token from their own login, without seeing it', async () => {
     await allow({ enabled: true, send: true });
     await h.call('PUT', `/variables/environment/${ids.env}/auth_token`, { value: 'placeholder', isSecret: true });
