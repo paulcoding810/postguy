@@ -53,6 +53,23 @@ describe('Postman import', () => {
     expect(out.requests[0]!.body.form![0]!.type).toBeUndefined();
     expect(out.requests[1]!.body).toEqual({ mode: 'binary', src: '/tmp/a.zip' });
   });
+
+  it('reads query parameters from the raw URL when there is no query list', () => {
+    const out = postmanToCollection({
+      info: { name: 'Q', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
+      item: [
+        { name: 'raw only', request: { method: 'GET', url: { raw: '{{baseUrl}}/lists?limit=10&q={{term}}&flag' } } },
+        { name: 'with list', request: { method: 'GET', url: { raw: '{{baseUrl}}/lists?limit=10', query: [{ key: 'limit', value: '5', disabled: true }] } } },
+      ],
+    }).collection;
+    expect(out.requests[0]!.url).toBe('{{baseUrl}}/lists');
+    expect(out.requests[0]!.params.map((p) => [p.key, p.value])).toEqual([
+      ['limit', '10'],
+      ['q', '{{term}}'],
+      ['flag', ''],
+    ]);
+    expect(out.requests[1]!.params).toMatchObject([{ key: 'limit', value: '5', enabled: false }]);
+  });
 });
 
 describe('Postman GraphQL bodies', () => {

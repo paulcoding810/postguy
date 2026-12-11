@@ -50,27 +50,31 @@ export function postmanAuth(auth: Obj | undefined | null, inherit: boolean): Aut
   }
 }
 
+function queryParams(qs: string | undefined): KeyValue[] {
+  return qs
+    ? qs.split('&').filter(Boolean).map((pair) => {
+        const i = pair.indexOf('=');
+        return { id: newId(8), key: i === -1 ? pair : pair.slice(0, i), value: i === -1 ? '' : pair.slice(i + 1), enabled: true };
+      })
+    : [];
+}
+
 function urlParts(url: unknown): { url: string; params: KeyValue[]; pathParams: KeyValue[] } {
   if (!url) return { url: '', params: [], pathParams: [] };
   if (typeof url === 'string') {
     const [base, qs] = url.split(/\?(.*)/s);
-    const params = qs
-      ? qs.split('&').filter(Boolean).map((pair) => {
-          const i = pair.indexOf('=');
-          return { id: newId(8), key: i === -1 ? pair : pair.slice(0, i), value: i === -1 ? '' : pair.slice(i + 1), enabled: true };
-        })
-      : [];
-    return { url: base ?? '', params, pathParams: [] };
+    return { url: base ?? '', params: queryParams(qs), pathParams: [] };
   }
   const u = url as Obj;
   let base: string;
-  if (typeof u.raw === 'string') base = u.raw.split('?')[0]!;
+  let rawQuery: string | undefined;
+  if (typeof u.raw === 'string') [base, rawQuery] = u.raw.split(/\?(.*)/s) as [string, string | undefined];
   else {
     const host = Array.isArray(u.host) ? u.host.join('.') : (u.host ?? '');
     const path = Array.isArray(u.path) ? u.path.join('/') : (u.path ?? '');
     base = `${u.protocol ? `${u.protocol}://` : ''}${host}${path ? `/${path}` : ''}`;
   }
-  return { url: base, params: kv(u.query), pathParams: kv(u.variable) };
+  return { url: base, params: Array.isArray(u.query) ? kv(u.query) : queryParams(rawQuery), pathParams: kv(u.variable) };
 }
 
 function body(b: Obj | undefined): Body {
