@@ -67,7 +67,7 @@ function callVariables(db: Db, variables: Record<string, string | { fromHistory:
     } catch {
       throw new HttpError(422, `${key}: history entry ${v.fromHistory} has no JSON response${entry.truncated ? ' (it was cut short when saved)' : ''}`, 'bad_variable');
     }
-    const [found] = queryJsonPath(json, v.path);
+    const [found] = queryJsonPath(json, plainPath(v.path));
     if (typeof found !== 'string' && typeof found !== 'number') throw new HttpError(422, `${key}: no text or number at ${v.path} in history entry ${v.fromHistory}`, 'bad_variable');
     const value = String(found);
     if (!value) throw new HttpError(422, `${key}: the value at ${v.path} in history entry ${v.fromHistory} is empty`, 'bad_variable');
@@ -192,6 +192,12 @@ function recordFlow(db: Db, flowId: string, before: FlowSnapshot | null) {
   recordChange(db, { rootId: flowRoot(db, after), entityType: 'flow', entityId: flowId, label: after.name, action: before ? 'update' : 'create', before, after });
 }
 
+/** Paths that only pick values: a filter or expression could test a secret Claude may not read and reveal it bit by bit. */
+function plainPath(path: string): string {
+  if (/[?()]/.test(path)) throw new HttpError(422, `${path}: filters and expressions aren't allowed here; use a plain path such as $.data.items[*].id`, 'bad_path');
+  return path;
+}
+
 function selectFrom(body: string | null, queries: string[]): string {
   let json: unknown;
   try {
@@ -199,7 +205,7 @@ function selectFrom(body: string | null, queries: string[]): string {
   } catch {
     return clip(`(select needs a JSON response; this one starts: ${(body ?? '').slice(0, 200)})`)!;
   }
-  return clip(JSON.stringify(Object.fromEntries(queries.map((q) => [q, queryJsonPath(json, q)])), null, 2))!;
+  return clip(JSON.stringify(Object.fromEntries(queries.map((q) => [q, queryJsonPath(json, plainPath(q))])), null, 2))!;
 }
 
 const kvs = (record: Record<string, string> | undefined): KeyValue[] | undefined =>
@@ -450,7 +456,7 @@ export function createMcpServer(db: Db): McpServer {
         .min(1)
         .max(20)
         .optional()
-        .describe('JSONPath queries, e.g. ["$.lists[*].id", "$.total"]. The body becomes {query: matches}, so large responses stay small.'),
+        .describe('JSONPath queries, e.g. ["$.lists[*].id", "$.total"], without filters or expressions. The body becomes {query: matches}, so large responses stay small.'),
     },
     async ({ requestId, environment, variables, select, ...patch }) => {
       if (patch.scripts) requirePermission(db, 'edit');
@@ -459,6 +465,7 @@ export function createMcpServer(db: Db): McpServer {
       if (!saved && !patch.url) throw new HttpError(400, 'Give a requestId, or a url for a new request', 'bad_request');
       const base = saved ?? { name: patch.name ?? 'Claude request', method: 'GET', url: '', collectionId: null };
       const def = RequestDefinition.parse({ ...base, ...toPatch(patch, getMcpSettings(db).uploadFolder, saved?.scripts) });
+      select?.forEach(plainPath);
       const vars = variables && callVariables(db, variables);
       const res = await send(
         db,

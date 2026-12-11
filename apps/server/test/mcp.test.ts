@@ -170,6 +170,17 @@ describe('Claude (MCP) access', () => {
     expect((await tool('send_request', { requestId: ids.echo, variables: { baseUrl: other } })).value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
   });
 
+  it("refuses JSONPath filters in select and fromHistory, so they can't test a secret Claude may not read", async () => {
+    await allow({ enabled: true, send: true });
+    const history = (await tool('send_request', { requestId: ids.echo })).value.historyId;
+    const filter = '$.headers[?(@property == "x-api-key" && @ < "tok_d")]';
+    const before = (await h.call('GET', '/history')).body.length;
+    expect((await tool('send_request', { requestId: ids.echo, select: [filter] })).error).toMatch(/filters and expressions aren't allowed/);
+    expect((await tool('send_request', { requestId: ids.echo, variables: { x: { fromHistory: history, path: filter } } })).error).toMatch(/filters and expressions aren't allowed/);
+    expect((await h.call('GET', '/history')).body.length).toBe(before);
+    expect(JSON.parse((await tool('send_request', { requestId: ids.echo, select: ["$.headers['x-api-key']"] })).value.body)).toEqual({ "$.headers['x-api-key']": ['••••••'] });
+  });
+
   it("keeps a secret's earlier values hidden after a login replaces it", async () => {
     await allow({ enabled: true, send: true });
     await h.call('PUT', `/variables/environment/${ids.env}/auth_token`, { value: 'placeholder', isSecret: true });
