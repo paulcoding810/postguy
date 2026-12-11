@@ -24,12 +24,30 @@ function scripts(s: Obj | undefined): string[] {
 const variables = (list: Obj[] | undefined) =>
   list?.length ? ['Variables:', ...list.map((v) => `  ${v.enabled === false ? '(off) ' : ''}${v.key} = ${v.value}${v.isSecret ? ' (secret)' : ''}`)] : [];
 
+function flowText(f: Obj): string {
+  const names = new Map<string, string>((f.steps ?? []).map((s: Obj) => [s.id, s.name]));
+  const lines = [`Name: ${f.name}`, ...(f.description ? [`Description: ${f.description}`] : []), `Stop on error: ${f.settings?.stopOnError === false ? 'no' : 'yes'}`];
+  for (const s of f.steps ?? []) {
+    lines.push(`Step “${s.name}” (${s.kind}${s.kind === 'request' ? `, request ${s.requestId ?? 'none'}` : ''})`);
+    if (s.kind === 'condition' && s.expression) lines.push(`  If: ${s.expression}`);
+    const o = s.overrides ?? {};
+    if (o.url) lines.push(`  URL: ${o.url}`);
+    lines.push(...pairs('  Params', o.params), ...pairs('  Headers', o.headers));
+    if (o.body?.raw) lines.push(`  Body (${o.body.mode}):`, ...String(o.body.raw).split('\n').map((l) => `    ${l}`));
+    if (s.failOnHttpError === false) lines.push('  Carries on after an HTTP error');
+    lines.push(...scripts(s.scripts).map((l) => `  ${l}`));
+  }
+  for (const c of f.connections ?? []) lines.push(`${names.get(c.source) ?? c.source} → ${names.get(c.target) ?? c.target}${c.handle && c.handle !== 'out' ? ` (${c.handle})` : ''}`);
+  return lines.join('\n');
+}
+
 /** A readable text form of one side of a change, for diffing. */
 export function changeText(entry: ChangeEntry, side: 'before' | 'after'): string {
   const snap = entry[side] as Obj | null;
   if (!snap) return '';
   if (entry.entityType === 'variables' || entry.entityType === 'environment') return variables(snap as Obj[]).join('\n') || '(no variables)';
   if (entry.entityType === 'active-environment') return `Active environment: ${(snap as Obj).name}`;
+  if (entry.entityType === 'flow') return flowText(snap);
   if (entry.entityType === 'request') {
     const r = snap.request as Obj;
     const body = r.body as Obj | undefined;

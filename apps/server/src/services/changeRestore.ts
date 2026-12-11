@@ -16,6 +16,7 @@ import {
 } from './changelog.ts';
 import { createCollection, updateCollection } from './collections.ts';
 import { createRequest, updateRequest } from './requests.ts';
+import { flowIsRunning, flowRoot, flowSnapshot, saveGraph, updateFlow, type FlowSnapshot } from './flows.ts';
 import { activateEnvironment } from './environments.ts';
 import { copyExamples, examplesOf } from './examples.ts';
 import { replaceVariables } from './variables.ts';
@@ -145,6 +146,22 @@ export function restoreChange(db: Db, id: string): { message: string } {
     if (!env) throw new HttpError(409, `The environment "${change.label}" no longer exists.`, 'gone');
     replaceVariables(db, env.kind === 'global' ? 'global' : 'environment', change.entityId, before as CollectionSnapshot['variables']);
     return { message: `Restored the earlier variables of "${change.label}".` };
+  }
+  if (change.entityType === 'flow') {
+    const snap = before as FlowSnapshot;
+    const current = flowSnapshot(db, snap.id);
+    if (!current) throw new HttpError(409, `The flow "${snap.name}" no longer exists.`, 'gone');
+    if (flowIsRunning(snap.id)) throw new HttpError(409, `"${snap.name}" is running; stop it first.`, 'busy');
+    const collectionId = snap.collectionId && exists(db, collections, snap.collectionId) ? snap.collectionId : current.collectionId;
+    db.transaction(() =>
+      withSource('restore', () => {
+        updateFlow(db, snap.id, { name: snap.name, description: snap.description, collectionId, settings: snap.settings });
+        saveGraph(db, snap.id, { steps: snap.steps, connections: snap.connections });
+      }),
+    );
+    const after = flowSnapshot(db, snap.id)!;
+    recordChange(db, { rootId: flowRoot(db, after), entityType: 'flow', entityId: snap.id, label: after.name, action: 'update', before: current, after });
+    return { message: `Restored the earlier version of the flow "${snap.name}".` };
   }
   if (change.entityType === 'active-environment') {
     const was = before as { id: string; name: string } | null;

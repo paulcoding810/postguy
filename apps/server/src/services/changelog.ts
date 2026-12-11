@@ -101,6 +101,9 @@ export function variablesSnapshot(db: Db, ownerId: string, scope: 'collection' |
 /** Change-log root for environment changes, so they are kept and pruned apart from any collection. */
 export const ENVIRONMENTS_ROOT = 'environments';
 
+/** Change-log root for flows outside any collection. */
+export const FLOWS_ROOT = 'flows';
+
 /** The top-level collection a collection or folder belongs to (itself when it is one). */
 export function rootIdOf(db: Db, collectionId: string): string {
   let id = collectionId;
@@ -118,7 +121,7 @@ function comparable(value: unknown): string {
 
 export interface ChangeInput {
   rootId: string;
-  entityType: 'request' | 'collection' | 'variables' | 'environment' | 'active-environment';
+  entityType: 'request' | 'collection' | 'variables' | 'environment' | 'active-environment' | 'flow';
   entityId: string;
   label: string;
   action: 'create' | 'update' | 'delete';

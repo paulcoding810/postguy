@@ -367,7 +367,7 @@ export const changeLog = sqliteTable(
     id: id(),
     /** The top-level collection; kept as plain text so entries outlive a deleted collection. */
     rootId: text('root_id').notNull(),
-    entityType: text('entity_type').$type<'request' | 'collection' | 'variables' | 'environment' | 'active-environment'>().notNull(),
+    entityType: text('entity_type').$type<'request' | 'collection' | 'variables' | 'environment' | 'active-environment' | 'flow'>().notNull(),
     entityId: text('entity_id').notNull(),
     label: text('label').notNull(),
     action: text('action').$type<'create' | 'update' | 'delete'>().notNull(),

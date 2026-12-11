@@ -37,8 +37,9 @@ import {
 } from '@postguy/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/client.ts';
-import { flowConnections, flowExecutions, flowExecutionSteps, flows, flowSteps, requests, responseSnapshots } from '../db/schema.ts';
+import { collections, flowConnections, flowExecutions, flowExecutionSteps, flows, flowSteps, requests, responseSnapshots } from '../db/schema.ts';
 import { badRequest, HttpError, notFound } from '../lib/errors.ts';
+import { FLOWS_ROOT, rootIdOf } from './changelog.ts';
 import { effectiveAuth, getCollection } from './collections.ts';
 import { buildContext } from './context.ts';
 import { activeEnvironment } from './environments.ts';
@@ -93,6 +94,21 @@ export function getGraph(db: Db, flowId: string): FlowGraph {
 
 export function getFlow(db: Db, id: string): FlowDetail {
   return { ...getFlowRow(db, id), ...getGraph(db, id) };
+}
+
+export type FlowSnapshot = FlowDetail;
+
+export function flowSnapshot(db: Db, id: string): FlowSnapshot | null {
+  return db.select({ id: flows.id }).from(flows).where(eq(flows.id, id)).get() ? getFlow(db, id) : null;
+}
+
+/** The change-log root a flow's changes belong to: its collection's top level, or the flows root. */
+export function flowRoot(db: Db, flow: Pick<Flow, 'collectionId'>): string {
+  return flow.collectionId && db.select({ id: collections.id }).from(collections).where(eq(collections.id, flow.collectionId)).get() ? rootIdOf(db, flow.collectionId) : FLOWS_ROOT;
+}
+
+export function flowIsRunning(flowId: string): boolean {
+  return [...runs.values()].some((r) => r.flowId === flowId);
 }
 
 /** `name`, or `name (2)`, `name (3)`… when another flow already uses it. */

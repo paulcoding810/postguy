@@ -22,7 +22,7 @@ MCP is off by default. Once it's on, Claude may only read until you also allow *
 | --- | --- |
 | Read | `list_requests`, `list_folders`, `get_request`, `list_environments`, `get_variables`, `list_history`, `get_history_entry`, `list_flows`, `get_flow`, `get_flow_run`, `decode_jwt` |
 | Send requests | `send_request`, `run_flow` |
-| Edit | `create_request`, `update_request`, `create_folder`, `rename_folder`, `move`, `import_curl`, `import_collection`, `set_variable`, `create_environment`, `clone_environment`, `set_active_environment`, `restore_change` |
+| Edit | `create_request`, `update_request`, `create_folder`, `rename_folder`, `move`, `import_curl`, `import_collection`, `set_variable`, `create_environment`, `clone_environment`, `set_active_environment`, `create_flow`, `update_flow`, `restore_change` |
 | Delete | `delete_request`, `delete_folder` (a folder or collection with up to 50 requests) |
 
 Everything Claude sends, changes or runs is labelled **Claude** in [Activity](/guide/history#activity). Choose *Claude* there to review what it did, and undo any change from the same place. Batch actions, like moving 20 requests, show as one row you can expand.
@@ -38,6 +38,7 @@ Claude can only delete what can be brought back: requests, folders and collectio
 - `send_request` takes `variables` for that call only, e.g. `{"auth_token": "…"}`. They come before every other scope and are never saved, so several Claude sessions sharing an environment can each act as a different user, even when a login script keeps rewriting the environment's token. Overriding a variable doesn't get around the secret host lock below.
 - A `variables` value can also come from a response Postguy already has: `{"auth_token": {"fromHistory": "<historyId>", "path": "$.data.access_token"}}`. Postguy reads it from that history entry, so Claude never sees it, and treats it as a secret: masked everywhere and only sent to hosts your saved requests already use. With `auth_token` marked secret, each session logs in, keeps the `historyId` of its own login, and passes it on every call. Entries from an environment that isn't available to Claude can't be used.
 - `send_request` takes `select`, a list of JSONPath queries such as `["$.lists[*].id", "$.total"]`. The body then holds only `{query: matches}`, which keeps large responses small. Secrets in the matches are still masked. An error response (status 400 or above) comes back whole, with a note, so the error message is never lost.
+- `create_flow` builds a flow from saved requests and conditions. Without connections the steps run as a chain, in order. `update_flow` changes one: given steps replace all steps, and a step that keeps its id keeps the scripts and overrides Claude leaves out. Both show in Activity as Claude's change. Undo an edit with `restore_change`, or from Activity; a flow Claude created you delete yourself, since Claude can't delete flows.
 - `run_flow` takes `inputs`, variables for that run only. Steps read them as `{{name}}`, or with `flow.get("name")` in scripts. A flow runs once at a time: a second `run_flow` on the same flow is refused until the first one ends.
 
 ## Secrets stay hidden

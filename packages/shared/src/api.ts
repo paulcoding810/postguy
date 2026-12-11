@@ -161,7 +161,7 @@ export interface AppBackup {
 export interface ChangeEntry {
   id: string;
   rootId: string;
-  entityType: 'request' | 'collection' | 'variables' | 'environment' | 'active-environment';
+  entityType: 'request' | 'collection' | 'variables' | 'environment' | 'active-environment' | 'flow';
   entityId: string;
   label: string;
   action: 'create' | 'update' | 'delete';

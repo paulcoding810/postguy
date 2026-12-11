@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { parseCurl, queryJsonPath, resolveTemplate } from '@postguy/core';
-import { HTTP_METHODS, looksLikeCredential, newId, RequestDefinition, type CollectionTreeNode, type KeyValue } from '@postguy/shared';
+import { parseCurl, queryJsonPath, resolveTemplate, validateGraph } from '@postguy/core';
+import { FLOW_HANDLES, FlowGraphInput, HTTP_METHODS, looksLikeCredential, newId, RequestDefinition, type CollectionTreeNode, type FlowStep, type KeyValue } from '@postguy/shared';
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.ts';
@@ -11,12 +11,12 @@ import { VERSION } from '../../lib/version.ts';
 import { ancestry, createCollection, deleteCollection, effectiveAuth, getCollection, getTree, subtreeIds, updateCollection } from '../collections.ts';
 import { buildContext } from '../context.ts';
 import { activateEnvironment, createEnvironment, listEnvironments } from '../environments.ts';
-import { getExecution, getFlow, listFlows, runFlow, waitForExecution } from '../flows.ts';
+import { createFlow, flowIsRunning, flowRoot, flowSnapshot, getExecution, getFlow, listFlows, runFlow, saveGraph, updateFlow, waitForExecution, type FlowSnapshot } from '../flows.ts';
 import { getHistoryEntry, listHistory } from '../history.ts';
 import { importOpenApi } from '../openapi.ts';
 import { buildReport } from '../report.ts';
 import { createRequest, deleteRequest, getRequest, updateRequest } from '../requests.ts';
-import { getChange, separately, withSource } from '../changelog.ts';
+import { getChange, recordChange, separately, withSource } from '../changelog.ts';
 import { restoreChange } from '../changeRestore.ts';
 import { notifyChange } from '../changes.ts';
 import { send } from '../send.ts';
@@ -30,7 +30,7 @@ const INSTRUCTIONS = `Postguy is the user's API client. Requests live in collect
 (environment, collection, request and global variables) and {{RequestName.path}} references to remembered responses.
 Secret values are always shown as •••••• unless the user allowed it for that environment; write {{name}} in a request and
 Postguy fills it in when sending. Scripts you run see those secrets as •••••• too. Requests carrying a secret are only sent to hosts the user's saved requests already use.
-Use list_requests to find requests, then send_request by id. To act as a particular user without changing the environment (for example when other sessions share it), pass variables to send_request, e.g. {"auth_token": "…"}, or {"auth_token": {"fromHistory": "<your login's historyId>", "path": "$.token"}} when the token is secret. Files can only be uploaded from the folder the user allowed. Everything you send is labelled "MCP" in the user's history.
+Use list_requests to find requests, then send_request by id. To repeat a sequence of requests, build a flow with create_flow and run it with run_flow. To act as a particular user without changing the environment (for example when other sessions share it), pass variables to send_request, e.g. {"auth_token": "…"}, or {"auth_token": {"fromHistory": "<your login's historyId>", "path": "$.token"}} when the token is secret. Files can only be uploaded from the folder the user allowed. Everything you send is labelled "MCP" in the user's history.
 Deleting is a separate permission. Every deletion can be undone with restore_change and the changeId it returns;
 tell the user what you deleted.`;
 
@@ -73,6 +73,86 @@ function callVariables(db: Db, variables: Record<string, string | { fromHistory:
     hidden.push(value);
   }
   return { runtime, secretKeys, hidden };
+}
+
+const StepSpec = z.object({
+  id: z.string().min(1).max(40).optional().describe('Your id for the step, used in connections; defaults to s1, s2… by position. Reuse an existing id to keep that step\'s scripts and overrides when you leave them out.'),
+  name: z.string().min(1).max(100).describe('Unique in the flow; later steps read its response as {{Name.path}}'),
+  kind: z.enum(['request', 'condition']).default('request'),
+  requestId: z.string().optional().describe('Request steps: the saved request this step sends'),
+  expression: z.string().optional().describe("Condition steps, e.g. {{$res.Login.status}} == 200 && {{Login.data.user.role}} != 'admin'"),
+  failOnHttpError: z.boolean().optional().describe('Request steps: an HTTP error status fails the step (default true)'),
+  url: z.string().optional().describe('Replaces the saved request\'s URL for this step'),
+  params: z.record(z.string(), z.string()).optional().describe('Replaces the saved request\'s query parameters for this step'),
+  headers: z.record(z.string(), z.string()).optional().describe('Replaces the saved request\'s headers for this step'),
+  body: z.object({ mode: z.enum(['none', 'json', 'text']), raw: z.string().optional() }).optional().describe('Replaces the saved request\'s body for this step'),
+  scripts: z.object({ pre: z.string().optional(), post: z.string().optional() }).optional().describe('Step scripts, run after the request\'s own; flow.set values reach later steps'),
+});
+type StepSpec = z.infer<typeof StepSpec>;
+const ConnectionSpec = z.object({
+  from: z.string(),
+  to: z.string(),
+  when: z.enum(FLOW_HANDLES).default('out').describe("'out' after the step, 'error' when it fails, 'true' or 'false' after a condition"),
+});
+
+function stepView(s: FlowStep) {
+  const o = s.overrides;
+  const pairs = (list: KeyValue[] | undefined) => list && Object.fromEntries(list.filter((p) => p.enabled !== false).map((p) => [p.key, p.value]));
+  return {
+    id: s.id,
+    name: s.name,
+    kind: s.kind,
+    ...(s.kind === 'request' ? { requestId: s.requestId, failOnHttpError: s.failOnHttpError } : { expression: s.expression }),
+    ...(o.url !== undefined && { url: o.url }),
+    ...(o.params && { params: pairs(o.params) }),
+    ...(o.headers && { headers: pairs(o.headers) }),
+    ...(o.body && { body: { mode: o.body.mode, raw: o.body.raw } }),
+    ...(o.auth && { auth: o.auth }),
+    ...((s.scripts.pre || s.scripts.post) && { scripts: s.scripts }),
+  };
+}
+
+/** Turns Claude's steps into a saved graph, keeping what a reused step id had for fields left out. */
+function buildGraph(db: Db, steps: StepSpec[], connections: z.infer<typeof ConnectionSpec>[], previous: FlowStep[] = []) {
+  const before = new Map(previous.map((s) => [s.id, s]));
+  const ids = steps.map((s, i) => s.id ?? `s${i + 1}`);
+  for (const s of steps) if (s.requestId && !db.select({ id: requests.id }).from(requests).where(eq(requests.id, s.requestId)).get()) throw new HttpError(404, `No request ${s.requestId} for step "${s.name}"`, 'not_found');
+  const graph = FlowGraphInput.parse({
+    steps: steps.map((s, i) => {
+      const old = before.get(ids[i]!);
+      const overrides = { ...(old?.overrides ?? {}) };
+      if (s.url !== undefined) overrides.url = s.url;
+      if (s.params) overrides.params = kvs(s.params);
+      if (s.headers) overrides.headers = kvs(s.headers);
+      if (s.body) overrides.body = { mode: s.body.mode, raw: s.body.raw ?? '' };
+      return {
+        id: ids[i],
+        name: s.name,
+        kind: s.kind,
+        requestId: s.kind === 'request' ? (s.requestId ?? old?.requestId ?? null) : null,
+        expression: s.kind === 'condition' ? (s.expression ?? old?.expression ?? '') : '',
+        failOnHttpError: s.failOnHttpError ?? old?.failOnHttpError ?? true,
+        breakpoint: old?.breakpoint ?? false,
+        overrides,
+        scripts: { pre: s.scripts?.pre ?? old?.scripts.pre ?? '', post: s.scripts?.post ?? old?.scripts.post ?? '' },
+        position: old?.position ?? { x: 0, y: i * 140 },
+      };
+    }),
+    connections: connections.map((c) => ({ id: newId(8), source: c.from, target: c.to, handle: c.when })),
+  });
+  const issues = validateGraph(graph);
+  const blocking = issues.find((i) => /missing step|connect to itself|cycle|named/.test(i.message));
+  if (blocking) throw new HttpError(422, `Not saved: ${blocking.message}`, 'invalid_flow');
+  return { graph, issues: issues.map((i) => i.message) };
+}
+
+function lastFlowChange(db: Db, flowId: string): string | null {
+  return db.select({ id: changeLog.id }).from(changeLog).where(and(eq(changeLog.entityType, 'flow'), eq(changeLog.entityId, flowId))).orderBy(desc(changeLog.updatedAt)).get()?.id ?? null;
+}
+
+function recordFlow(db: Db, flowId: string, before: FlowSnapshot | null) {
+  const after = flowSnapshot(db, flowId)!;
+  recordChange(db, { rootId: flowRoot(db, after), entityType: 'flow', entityId: flowId, label: after.name, action: before ? 'update' : 'create', before, after });
 }
 
 function selectFrom(body: string | null, queries: string[]): string {
@@ -265,7 +345,7 @@ export function createMcpServer(db: Db): McpServer {
   tool('get_flow', 'read', 'Shows a flow: its steps, their requests and how they connect.', { id: z.string() }, ({ id }) => {
     const f = getFlow(db, id);
     return mask(
-      { id: f.id, name: f.name, settings: f.settings, steps: f.steps.map((s) => ({ id: s.id, name: s.name, kind: s.kind, requestId: s.requestId, expression: s.expression })), connections: f.connections },
+      { id: f.id, name: f.name, collectionId: f.collectionId, settings: f.settings, steps: f.steps.map(stepView), connections: f.connections.map((c) => ({ from: c.source, to: c.target, when: c.handle })) },
       hiddenSecrets(db, environmentFor(db)),
     );
   });
@@ -461,6 +541,73 @@ export function createMcpServer(db: Db): McpServer {
       nodes.map((n) => ({ id: n.id, name: n.name, kind: n.kind, requests: n.requests.length, ...(n.children.length && { folders: walk(n.children) }) }));
     return walk(getTree(db));
   });
+
+  tool(
+    'create_flow',
+    'edit',
+    'Saves a new flow: steps that send saved requests or branch on a condition, and the connections between them. Show it to the user with run_flow or get_flow.',
+    {
+      name: z.string().min(1),
+      collectionId: z.string().optional().describe('Collection the flow belongs to'),
+      steps: z.array(StepSpec).min(1).max(100),
+      connections: z.array(ConnectionSpec).max(500).optional().describe('Defaults to a chain: each step after the previous one'),
+      stopOnError: z.boolean().optional().describe('Stop the run when a step fails and has no error connection (default true)'),
+    },
+    ({ name, collectionId, steps, connections, stopOnError }) => {
+      const env = environmentFor(db);
+      const ids = steps.map((s, i) => s.id ?? `s${i + 1}`);
+      const chain = ids.slice(1).map((id, i) => ({ from: ids[i]!, to: id, when: 'out' as const }));
+      const { graph, issues } = buildGraph(db, steps, connections ?? chain);
+      const flow = separately(() =>
+        db.transaction(() => {
+          const f = createFlow(db, { name, collectionId: collectionId ?? null, description: null });
+          if (stopOnError === false) updateFlow(db, f.id, { settings: { stopOnError: false } });
+          saveGraph(db, f.id, graph);
+          recordFlow(db, f.id, null);
+          return getFlow(db, f.id);
+        }),
+      );
+      return mask(
+        { id: flow.id, name: flow.name, steps: flow.steps.map(stepView), connections: flow.connections.map((c) => ({ from: c.source, to: c.target, when: c.handle })), issues, changeId: lastFlowChange(db, flow.id) },
+        hiddenSecrets(db, env),
+      );
+    },
+  );
+
+  tool(
+    'update_flow',
+    'edit',
+    'Changes a flow. Given steps replace all steps (a step with an existing id keeps the scripts and overrides you leave out); given connections replace all connections. Undo with restore_change and the returned changeId.',
+    {
+      id: z.string(),
+      name: z.string().min(1).optional(),
+      steps: z.array(StepSpec).min(1).max(100).optional(),
+      connections: z.array(ConnectionSpec).max(500).optional().describe('Left out: connections between steps that still exist are kept'),
+      stopOnError: z.boolean().optional(),
+    },
+    ({ id, name, steps, connections, stopOnError }) => {
+      const env = environmentFor(db);
+      const before = flowSnapshot(db, id);
+      if (!before) throw new HttpError(404, 'Flow not found', 'not_found');
+      if (flowIsRunning(id)) throw new HttpError(409, 'The flow is running; wait for it to finish', 'busy');
+      const current = steps ?? before.steps.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
+      const ids = new Set(current.map((s, i) => s.id ?? `s${i + 1}`));
+      const kept = before.connections.filter((c) => ids.has(c.source) && ids.has(c.target)).map((c) => ({ from: c.source, to: c.target, when: c.handle }));
+      const { graph, issues } = buildGraph(db, current as StepSpec[], connections ?? kept, before.steps);
+      const flow = separately(() =>
+        db.transaction(() => {
+          if (name !== undefined || stopOnError !== undefined) updateFlow(db, id, { ...(name !== undefined && { name }), ...(stopOnError !== undefined && { settings: { stopOnError } }) });
+          saveGraph(db, id, graph);
+          recordFlow(db, id, before);
+          return getFlow(db, id);
+        }),
+      );
+      return mask(
+        { id: flow.id, name: flow.name, steps: flow.steps.map(stepView), connections: flow.connections.map((c) => ({ from: c.source, to: c.target, when: c.handle })), issues, changeId: lastFlowChange(db, id) },
+        hiddenSecrets(db, env),
+      );
+    },
+  );
 
   tool(
     'create_folder',

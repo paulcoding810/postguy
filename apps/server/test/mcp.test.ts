@@ -234,6 +234,67 @@ describe('Claude (MCP) access', () => {
     expect(value.status).toBe('success');
     expect(value.steps[0].request.url).toContain('qa+qa12@example.com');
   });
+
+  it('creates a flow as a chain of saved requests, and runs it', async () => {
+    await allow({ enabled: true, send: true });
+    expect((await tool('create_flow', { name: 'Check', steps: [{ name: 'Echo', requestId: ids.echo }] })).error).toMatch(/does not allow Claude to change/);
+    await allow({ enabled: true, send: true, edit: true });
+    const created = (
+      await tool('create_flow', {
+        name: 'Check',
+        collectionId: ids.collection,
+        steps: [
+          { name: 'First', requestId: ids.echo, params: { n: '1' } },
+          { name: 'Second', requestId: ids.echo, params: { from: '{{First.query.n}}' }, scripts: { post: "pm.test('second ran', () => {})" } },
+        ],
+      })
+    ).value;
+    expect(created.connections).toEqual([{ from: 's1', to: 's2', when: 'out' }]);
+    expect(created.issues).toEqual([]);
+    expect(created.changeId).toBeTruthy();
+    const run = (await tool('run_flow', { flowId: created.id })).value;
+    expect(run.status).toBe('success');
+    expect(run.steps[1].request.url).toContain('from=1');
+    expect(JSON.stringify(run)).not.toContain(SECRET);
+    const [change] = (await h.call('GET', `/activity?who=claude&kinds=change`)).body.items;
+    expect(change.change).toMatchObject({ entityType: 'flow', action: 'create', label: 'Check', source: 'mcp' });
+  });
+
+  it('changes a flow, keeping step scripts it leaves out, and undoes the change', async () => {
+    await allow({ enabled: true, send: true, edit: true });
+    const created = (
+      await tool('create_flow', { name: 'Login check', steps: [{ id: 'login', name: 'Login', requestId: ids.echo, scripts: { post: "flow.set('ok', true)" } }] })
+    ).value;
+    const updated = (
+      await tool('update_flow', {
+        id: created.id,
+        name: 'Login check v2',
+        steps: [
+          { id: 'login', name: 'Login', requestId: ids.echo },
+          { id: 'ok', name: 'Worked', kind: 'condition', expression: '{{$res.Login.status}} == 200' },
+          { id: 'again', name: 'Again', requestId: ids.echo },
+        ],
+        connections: [
+          { from: 'login', to: 'ok' },
+          { from: 'ok', to: 'again', when: 'true' },
+        ],
+      })
+    ).value;
+    expect(updated.name).toBe('Login check v2');
+    expect(updated.steps[0].scripts.post).toBe("flow.set('ok', true)");
+    expect((await tool('run_flow', { flowId: created.id })).value.status).toBe('success');
+
+    expect((await tool('update_flow', { id: created.id, connections: [{ from: 'login', to: 'nowhere' }] })).error).toMatch(/Not saved: A connection points to a missing step/);
+    expect((await tool('update_flow', { id: created.id, steps: [{ name: 'X', requestId: 'missing' }] })).error).toMatch(/No request missing/);
+
+    const renamedOnly = (await tool('update_flow', { id: created.id, stopOnError: false })).value;
+    expect(renamedOnly.connections).toHaveLength(2);
+    expect((await tool('restore_change', { changeId: renamedOnly.changeId })).value.message).toMatch(/Restored the earlier version/);
+    expect((await tool('restore_change', { changeId: updated.changeId })).value.message).toMatch(/Restored the earlier version/);
+    const back = (await tool('get_flow', { id: created.id })).value;
+    expect(back).toMatchObject({ name: 'Login check', settings: { stopOnError: true }, connections: [] });
+    expect(back.steps).toEqual([{ id: 'login', name: 'Login', kind: 'request', requestId: ids.echo, failOnHttpError: true, scripts: { pre: '', post: "flow.set('ok', true)" } }]);
+  });
 });
 
 describe('postguy-mcp bridge', () => {
