@@ -295,6 +295,48 @@ describe('Claude (MCP) access', () => {
     expect(back).toMatchObject({ name: 'Login check', settings: { stopOnError: true }, connections: [] });
     expect(back.steps).toEqual([{ id: 'login', name: 'Login', kind: 'request', requestId: ids.echo, failOnHttpError: true, scripts: { pre: '', post: "flow.set('ok', true)" } }]);
   });
+
+  it('inserts a step without taking another step\'s id, script or place, and says when it is left unconnected', async () => {
+    await allow({ enabled: true, send: true, edit: true });
+    const names = ['Login', 'Get lists', 'Get items', 'Logout'];
+    const created = (
+      await tool('create_flow', { name: 'Lists', steps: names.map((name) => ({ name, requestId: ids.echo, ...(name === 'Get lists' && { scripts: { post: "flow.set('listId', 1)" } }) })) })
+    ).value;
+    const flowId = created.id;
+    const positions = async () => (await h.call('GET', `/flows/${flowId}`)).body.steps.map((s: any) => s.position);
+    const overlapping = (ps: { x: number; y: number }[]) => ps.some((p, i) => ps.some((q, j) => i !== j && Math.abs(p.x - q.x) < 200 && Math.abs(p.y - q.y) < 100));
+
+    const withoutIds = (
+      await tool('update_flow', { id: flowId, steps: ['Login', 'Get profile', 'Get lists', 'Get items', 'Logout'].map((name) => ({ name, requestId: ids.echo })) })
+    ).value;
+    const byName = Object.fromEntries(withoutIds.steps.map((s: any) => [s.name, s]));
+    expect(byName['Get lists'].scripts.post).toBe("flow.set('listId', 1)");
+    expect(byName['Get profile'].scripts).toBeUndefined();
+    expect(new Set(withoutIds.steps.map((s: any) => s.id)).size).toBe(5);
+    expect([...withoutIds.connections].sort((a: any, b: any) => a.from.localeCompare(b.from))).toEqual([
+      { from: 's1', to: 's2', when: 'out' },
+      { from: 's2', to: 's3', when: 'out' },
+      { from: 's3', to: 's4', when: 'out' },
+    ]);
+    expect(withoutIds.issues).toEqual([`Step "Get profile" has no incoming connection, so it doesn't run after any other step; pass connections to place it.`]);
+    expect(overlapping(await positions())).toBe(false);
+
+    const placed = (
+      await tool('update_flow', {
+        id: flowId,
+        connections: [
+          { from: 's1', to: byName['Get profile'].id },
+          { from: byName['Get profile'].id, to: 's2' },
+          { from: 's2', to: 's3' },
+          { from: 's3', to: 's4' },
+        ],
+      })
+    ).value;
+    expect(placed.issues).toEqual([]);
+
+    const clash = await tool('update_flow', { id: flowId, steps: [{ id: 's1', name: 'Login' }, { id: 's1', name: 'Again', requestId: ids.echo }] });
+    expect(clash.error).toMatch(/two steps have the id "s1"/);
+  });
 });
 
 describe('postguy-mcp bridge', () => {

@@ -76,7 +76,7 @@ function callVariables(db: Db, variables: Record<string, string | { fromHistory:
 }
 
 const StepSpec = z.object({
-  id: z.string().min(1).max(40).optional().describe('Your id for the step, used in connections; defaults to s1, s2… by position. Reuse an existing id to keep that step\'s scripts and overrides when you leave them out.'),
+  id: z.string().min(1).max(40).optional().describe('Your id for the step, used in connections. Without one, a step named like an existing step is that step; otherwise it gets a new id (s1, s2… in a new flow). An existing step keeps the scripts and overrides you leave out.'),
   name: z.string().min(1).max(100).describe('Unique in the flow; later steps read its response as {{Name.path}}'),
   kind: z.enum(['request', 'condition']).default('request'),
   requestId: z.string().optional().describe('Request steps: the saved request this step sends'),
@@ -112,38 +112,72 @@ function stepView(s: FlowStep) {
   };
 }
 
-/** Turns Claude's steps into a saved graph, keeping what a reused step id had for fields left out. */
-function buildGraph(db: Db, steps: StepSpec[], connections: z.infer<typeof ConnectionSpec>[], previous: FlowStep[] = []) {
-  const before = new Map(previous.map((s) => [s.id, s]));
-  const ids = steps.map((s, i) => s.id ?? `s${i + 1}`);
-  for (const s of steps) if (s.requestId && !db.select({ id: requests.id }).from(requests).where(eq(requests.id, s.requestId)).get()) throw new HttpError(404, `No request ${s.requestId} for step "${s.name}"`, 'not_found');
-  const graph = FlowGraphInput.parse({
-    steps: steps.map((s, i) => {
-      const old = before.get(ids[i]!);
-      const overrides = { ...(old?.overrides ?? {}) };
-      if (s.url !== undefined) overrides.url = s.url;
-      if (s.params) overrides.params = kvs(s.params);
-      if (s.headers) overrides.headers = kvs(s.headers);
-      if (s.body) overrides.body = { mode: s.body.mode, raw: s.body.raw ?? '' };
-      return {
-        id: ids[i],
-        name: s.name,
-        kind: s.kind,
-        requestId: s.kind === 'request' ? (s.requestId ?? old?.requestId ?? null) : null,
-        expression: s.kind === 'condition' ? (s.expression ?? old?.expression ?? '') : '',
-        failOnHttpError: s.failOnHttpError ?? old?.failOnHttpError ?? true,
-        breakpoint: old?.breakpoint ?? false,
-        overrides,
-        scripts: { pre: s.scripts?.pre ?? old?.scripts.pre ?? '', post: s.scripts?.post ?? old?.scripts.post ?? '' },
-        position: old?.position ?? { x: 0, y: i * 140 },
-      };
-    }),
-    connections: connections.map((c) => ({ id: newId(8), source: c.from, target: c.to, handle: c.when })),
+/** Ids for Claude's steps: its own, else the existing step with that name, else a fresh one; never another step's id. */
+function stepIds(steps: { id?: string; name: string }[], previous: FlowStep[] = []): string[] {
+  const given = steps.flatMap((s) => (s.id ? [s.id] : []));
+  const dup = given.find((id, i) => given.indexOf(id) !== i);
+  if (dup) throw new HttpError(422, `Not saved: two steps have the id "${dup}"`, 'invalid_flow');
+  const taken = new Set([...given]);
+  const old = new Set(previous.map((p) => p.id));
+  const byName = new Map(previous.map((p) => [p.name.trim().toLowerCase(), p.id]));
+  return steps.map((s, i) => {
+    if (s.id) return s.id;
+    const named = byName.get(s.name.trim().toLowerCase());
+    const fallback = `s${i + 1}`;
+    const id = named && !taken.has(named) ? named : !taken.has(fallback) && !old.has(fallback) ? fallback : `s${newId(6)}`;
+    taken.add(id);
+    return id;
   });
-  const issues = validateGraph(graph);
-  const blocking = issues.find((i) => /missing step|connect to itself|cycle|named/.test(i.message));
-  if (blocking) throw new HttpError(422, `Not saved: ${blocking.message}`, 'invalid_flow');
-  return { graph, issues: issues.map((i) => i.message) };
+}
+
+const STEP_GAP = 140;
+
+/** A canvas spot for a new step: under the step it follows, moved right until nothing overlaps. */
+function freePosition(placed: { x: number; y: number }[], after: { x: number; y: number } | undefined) {
+  const spot = after ? { x: after.x, y: after.y + STEP_GAP } : { x: 0, y: placed.length ? Math.max(...placed.map((p) => p.y)) + STEP_GAP : 0 };
+  while (placed.some((p) => Math.abs(p.x - spot.x) < 260 && Math.abs(p.y - spot.y) < 110)) spot.x += 300;
+  return spot;
+}
+
+/** Turns Claude's steps into a saved graph, keeping what an existing step had for fields left out. */
+function buildGraph(db: Db, steps: StepSpec[], ids: string[], connections: z.infer<typeof ConnectionSpec>[], previous: FlowStep[] = []) {
+  const before = new Map(previous.map((s) => [s.id, s]));
+  for (const s of steps) if (s.requestId && !db.select({ id: requests.id }).from(requests).where(eq(requests.id, s.requestId)).get()) throw new HttpError(404, `No request ${s.requestId} for step "${s.name}"`, 'not_found');
+  const built = steps.map((s, i) => {
+    const old = before.get(ids[i]!);
+    const overrides = { ...(old?.overrides ?? {}) };
+    if (s.url !== undefined) overrides.url = s.url;
+    if (s.params) overrides.params = kvs(s.params);
+    if (s.headers) overrides.headers = kvs(s.headers);
+    if (s.body) overrides.body = { mode: s.body.mode, raw: s.body.raw ?? '' };
+    return {
+      id: ids[i]!,
+      name: s.name,
+      kind: s.kind,
+      requestId: s.kind === 'request' ? (s.requestId ?? old?.requestId ?? null) : null,
+      expression: s.kind === 'condition' ? (s.expression ?? old?.expression ?? '') : '',
+      failOnHttpError: s.failOnHttpError ?? old?.failOnHttpError ?? true,
+      breakpoint: old?.breakpoint ?? false,
+      overrides,
+      scripts: { pre: s.scripts?.pre ?? old?.scripts.pre ?? '', post: s.scripts?.post ?? old?.scripts.post ?? '' },
+      position: old?.position as { x: number; y: number } | undefined,
+    };
+  });
+  const placed = built.flatMap((s) => (s.position ? [s.position] : []));
+  for (const s of built) {
+    if (s.position) continue;
+    const from = connections.find((c) => c.to === s.id);
+    s.position = freePosition(placed, built.find((b) => b.id === from?.from)?.position);
+    placed.push(s.position);
+  }
+  const graph = FlowGraphInput.parse({ steps: built, connections: connections.map((c) => ({ id: newId(8), source: c.from, target: c.to, handle: c.when })) });
+  const issues = validateGraph(graph).map((i) => i.message);
+  const blocking = issues.find((m) => /missing step|connect to itself|cycle|named/.test(m));
+  if (blocking) throw new HttpError(422, `Not saved: ${blocking}`, 'invalid_flow');
+  const targets = new Set(graph.connections.map((c) => c.target));
+  for (const s of graph.steps.filter((st) => !targets.has(st.id)).slice(1))
+    issues.push(`Step "${s.name}" has no incoming connection, so it doesn't run after any other step; pass connections to place it.`);
+  return { graph, issues };
 }
 
 function lastFlowChange(db: Db, flowId: string): string | null {
@@ -569,9 +603,9 @@ export function createMcpServer(db: Db): McpServer {
     },
     ({ name, collectionId, steps, connections, stopOnError }) => {
       const env = environmentFor(db);
-      const ids = steps.map((s, i) => s.id ?? `s${i + 1}`);
+      const ids = stepIds(steps);
       const chain = ids.slice(1).map((id, i) => ({ from: ids[i]!, to: id, when: 'out' as const }));
-      const { graph, issues } = buildGraph(db, steps, connections ?? chain);
+      const { graph, issues } = buildGraph(db, steps, ids, connections ?? chain);
       const flow = separately(() =>
         db.transaction(() => {
           const f = createFlow(db, { name, collectionId: collectionId ?? null, description: null });
@@ -596,7 +630,11 @@ export function createMcpServer(db: Db): McpServer {
       id: z.string(),
       name: z.string().min(1).optional(),
       steps: z.array(StepSpec).min(1).max(100).optional(),
-      connections: z.array(ConnectionSpec).max(500).optional().describe('Left out: connections between steps that still exist are kept'),
+      connections: z
+        .array(ConnectionSpec)
+        .max(500)
+        .optional()
+        .describe('Left out: connections between steps that still exist are kept, and a new step is left unconnected (issues says so). When adding a step, pass all connections.'),
       stopOnError: z.boolean().optional(),
     },
     ({ id, name, steps, connections, stopOnError }) => {
@@ -605,9 +643,10 @@ export function createMcpServer(db: Db): McpServer {
       if (!before) throw new HttpError(404, 'Flow not found', 'not_found');
       if (flowIsRunning(id)) throw new HttpError(409, 'The flow is running; wait for it to finish', 'busy');
       const current = steps ?? before.steps.map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
-      const ids = new Set(current.map((s, i) => s.id ?? `s${i + 1}`));
-      const kept = before.connections.filter((c) => ids.has(c.source) && ids.has(c.target)).map((c) => ({ from: c.source, to: c.target, when: c.handle }));
-      const { graph, issues } = buildGraph(db, current as StepSpec[], connections ?? kept, before.steps);
+      const ids = stepIds(current, before.steps);
+      const present = new Set(ids);
+      const kept = before.connections.filter((c) => present.has(c.source) && present.has(c.target)).map((c) => ({ from: c.source, to: c.target, when: c.handle }));
+      const { graph, issues } = buildGraph(db, current as StepSpec[], ids, connections ?? kept, before.steps);
       const flow = separately(() =>
         db.transaction(() => {
           if (name !== undefined || stopOnError !== undefined) updateFlow(db, id, { ...(name !== undefined && { name }), ...(stopOnError !== undefined && { settings: { stopOnError } }) });
