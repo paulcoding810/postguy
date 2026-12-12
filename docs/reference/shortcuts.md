@@ -13,6 +13,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> where these say <kbd>⌘</kbd>.
 | <kbd>⌘⇧]</kbd> / <kbd>⌘⇧[</kbd> | Next / previous tab |
 | <kbd>⌘1</kbd> – <kbd>⌘8</kbd> | Go to tab 1–8 |
 | <kbd>⌘9</kbd> | Go to the last tab |
+| <kbd>⌘[</kbd> / <kbd>⌘]</kbd> | Back / forward through the requests and flows you viewed, including ones a preview tab replaced (also the mouse's back and forward buttons, and the arrows left of the tabs) |
 | <kbd>⌘J</kbd> | Show or hide the Smart Data panel |
 | <kbd>⌘⇧E</kbd> | Manage environments |
 | <kbd>⌘,</kbd> | Settings |

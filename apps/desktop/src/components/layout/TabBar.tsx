@@ -1,4 +1,4 @@
-import { PlusIcon, WorkflowIcon, XIcon } from 'lucide-react';
+import { ArrowLeftIcon, ArrowRightIcon, PlusIcon, WorkflowIcon, XIcon } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/menu';
@@ -6,6 +6,8 @@ import { Kbd, Tooltip } from '@/components/ui/misc';
 import { confirm } from '@/components/dialogs';
 import { cn, isMac, modKey } from '@/lib/utils';
 import { isDirty, isRequestTab, neighbourTab, useTabs, type Tab } from '@/stores/tabs';
+import { useNavigation } from '@/stores/navigation';
+import { goBack, goForward } from './navigate';
 
 export async function closeTab(tab: Tab) {
   if (isRequestTab(tab) && isDirty(tab) && (tab.requestId || tab.draft.url)) {
@@ -26,6 +28,8 @@ export function TabBar() {
     const next = neighbourTab(tabs, activeId, step);
     if (next) activate(next.id);
   };
+  const canBack = useNavigation((n) => n.index > 0);
+  const canForward = useNavigation((n) => n.index < n.places.length - 1);
   const ctrl = isMac ? '⌃' : 'Ctrl+';
   const strip = React.useRef<HTMLDivElement>(null);
 
@@ -47,6 +51,18 @@ export function TabBar() {
 
   return (
     <div className="flex h-9 shrink-0 items-stretch border-b bg-sidebar" role="tablist">
+      <div className="flex shrink-0 items-center gap-0.5 border-r px-1">
+        <Tooltip content={<span>Back <Kbd className="ml-1">{modKey}[</Kbd></span>}>
+          <Button variant="ghost" size="icon-xs" aria-label="Back" disabled={!canBack} onClick={() => void goBack()}>
+            <ArrowLeftIcon />
+          </Button>
+        </Tooltip>
+        <Tooltip content={<span>Forward <Kbd className="ml-1">{modKey}]</Kbd></span>}>
+          <Button variant="ghost" size="icon-xs" aria-label="Forward" disabled={!canForward} onClick={() => void goForward()}>
+            <ArrowRightIcon />
+          </Button>
+        </Tooltip>
+      </div>
       <div ref={strip} className="flex min-w-0 flex-1 items-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
         {tabs.map((t) => {
           const dirty = isDirty(t);

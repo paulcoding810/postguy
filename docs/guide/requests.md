@@ -2,7 +2,7 @@
 
 ## Tabs
 
-Each open request or flow has a tab. Opening a request from the sidebar uses a **preview tab**, shown in italics, which the next request you open replaces. Editing it, or double-clicking the tab, keeps it open.
+Each open request or flow has a tab. Opening a request from the sidebar uses a **preview tab**, shown in italics, which the next request you open replaces. Editing it, or double-clicking the tab, keeps it open. The **←** and **→** arrows left of the tabs, or <kbd>⌘[</kbd> and <kbd>⌘]</kbd>, go back and forward through the requests and flows you viewed, so a request the preview tab replaced is one step back.
 
 Scroll the tab strip with the mouse wheel when it overflows. <kbd>⌃Tab</kbd> and <kbd>⌃⇧Tab</kbd> move between tabs, <kbd>⌘1</kbd> to <kbd>⌘8</kbd> jump to a tab, and <kbd>⌘9</kbd> to the last one. A dot on a tab means unsaved changes; closing it asks first.
 

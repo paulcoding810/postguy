@@ -12,6 +12,7 @@ import { useSaveRequest, useSendRequest } from '@/features/request/actions';
 import { SmartPanel } from '@/features/memory/SmartPanel';
 import { SidebarPanel, SidebarRail } from './Sidebar';
 import { closeTab, TabBar } from './TabBar';
+import { goBack, goForward } from './navigate';
 import { TopBar } from './TopBar';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { useLiveChanges } from '@/hooks/useLiveChanges';
@@ -39,6 +40,11 @@ function useShortcuts() {
       if (e.shiftKey && (e.code === 'BracketRight' || e.code === 'BracketLeft') && (isMac || !inEditor))
         return go(neighbourTab(tabs, activeId, e.code === 'BracketRight' ? 1 : -1));
       if (!e.shiftKey && !e.altKey && /^Digit[1-9]$/.test(e.code)) return go(numberedTab(tabs, Number(e.code.slice(5))));
+      if (!e.shiftKey && !e.altKey && (e.code === 'BracketLeft' || e.code === 'BracketRight') && !inEditor) {
+        e.preventDefault();
+        void (e.code === 'BracketLeft' ? goBack() : goForward());
+        return;
+      }
       if (key === 'enter' && tab) {
         e.preventDefault();
         void send(tab);
@@ -65,8 +71,17 @@ function useShortcuts() {
         ui.openEnvManager();
       }
     };
+    const onMouse = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      void (e.button === 3 ? goBack() : goForward());
+    };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    window.addEventListener('mouseup', onMouse);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('mouseup', onMouse);
+    };
   }, [send, save]);
 }
 
