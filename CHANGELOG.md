@@ -4,6 +4,37 @@ What changed in each Postguy release, newest first. Add to **Unreleased** as you
 
 ## Unreleased
 
+## 0.3.0 – 2026-12-12
+
+Claude can build and edit flows, agents working in parallel keep their own logins, Back up now, and security fixes for Claude.
+
+### Upgrading
+- If you let Claude use Postguy, update: this release closes two ways Claude could work out a secret it isn't shown.
+- In scripts, setting a variable to `undefined` or `null` now keeps it, secret or not, with an empty value, as in Postman. Before, it deleted the variable, and a later write brought it back as a plain one. To remove a variable, use `pm.environment.unset(…)` or the new `env.unset(…)`.
+
+### Added
+- **Back up now** in Settings → Data writes a complete copy of your data, safe while the app runs.
+- Claude (MCP) can now:
+  - create and change flows (`create_flow`, `update_flow`); its edits show in Activity and can be undone;
+  - send with variables for that call only, including a token taken from an earlier response without seeing it, so several Claude sessions can each act as their own user;
+  - pick parts of a JSON response with `select`, to keep large responses small;
+  - run a flow with `inputs`;
+  - send several files under one form field, and knows the Upload folder's path, so it copies files there instead of asking.
+- An open flow shows changes made outside its window, for example by Claude, instead of keeping and later saving back the old steps.
+- JSON bodies accept `{{variables}}` as values instead of marking them as errors.
+- Releases publish by themselves once every installer is built, and update the Homebrew cask.
+
+### Fixed
+- Claude can no longer work out a secret through a JSONPath filter in `select` or a `fromHistory` path, or read a token's earlier value after a login replaced it.
+- A script that set a secret to `undefined`, for example through a wrong path in the response, no longer turns it into a plain variable Claude can read.
+- Restoring a deleted request links it only to the flow steps that used it, not to other flows' steps.
+- Undoing Claude's flow edit works after a request the old version used was deleted, and says how to link it again.
+- `update_flow` matches steps by name, never gives a new step another step's id or script, places new steps where they don't cover others, and warns when one is left unconnected. A step's name no longer stops a flow from being saved.
+- Renaming a flow or toggling Stop on error no longer makes the editor show a false "changed outside" notice and clear undo.
+- Postman requests without a query list keep the parameters written in their URL.
+- The body mode row keeps its height in JSON mode.
+- "Run folder" is described correctly in the docs: it saves a flow and reuses it next time.
+
 ## 0.2.0 – 2026-11-30
 
 GraphQL, an Activity timeline, Homebrew, more for Claude (MCP), and security fixes for Claude.
