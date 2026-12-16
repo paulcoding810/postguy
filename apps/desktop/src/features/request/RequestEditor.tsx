@@ -12,7 +12,8 @@ import { ResponsePanel } from '@/features/response/ResponsePanel';
 import { ScriptEditor, useRequestScriptTypes, type LastResponse } from '@/components/ScriptEditor';
 import { AuthEditor } from './AuthEditor';
 import { BodyEditor } from './BodyEditor';
-import { DocsTab } from './DocsTab';
+import { DocsTab, useOperation } from './DocsTab';
+import { useExamples } from '@/features/response/Examples';
 import { KeyValueEditor } from './KeyValueEditor';
 import { SettingsEditor } from './SettingsEditor';
 import { UrlBar } from './UrlBar';
@@ -32,6 +33,9 @@ export function RequestEditor({ tab }: { tab: RequestTab }) {
   const breadcrumb = chainTo(tree.data, tab.collectionId).map((c) => c.name);
   const preTypes = useRequestScriptTypes(tab.collectionId, tab.requestId, 'pre', draft.name);
   const postTypes = useRequestScriptTypes(tab.collectionId, tab.requestId, 'post', draft.name);
+  const operation = useOperation(tab.requestId);
+  const examples = useExamples(tab.requestId);
+  const hasDocs = !!operation.data?.operation || !!examples.data?.length;
   const dot = <span className="size-1.5 rounded-full bg-success" />;
   const nameFocused = React.useRef(false);
   const [section, setSection] = React.useState('params');
@@ -95,7 +99,7 @@ export function RequestEditor({ tab }: { tab: RequestTab }) {
                 </TabsTrigger>
                 <TabsTrigger value="pre">Pre-request {draft.scripts.pre.trim() && dot}</TabsTrigger>
                 <TabsTrigger value="post">Post-response {draft.scripts.post.trim() && dot}</TabsTrigger>
-                <TabsTrigger value="docs">Docs</TabsTrigger>
+                <TabsTrigger value="docs">Docs {hasDocs && dot}</TabsTrigger>
                 <TabsTrigger value="settings">Settings</TabsTrigger>
               </TabsList>
               <TabsContent value="params" className="overflow-auto">
