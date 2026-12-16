@@ -13,7 +13,7 @@ import { buildContext } from '../context.ts';
 import { activateEnvironment, createEnvironment, listEnvironments } from '../environments.ts';
 import { createFlow, flowIsRunning, flowRoot, flowSnapshot, getExecution, getFlow, listFlows, runFlow, saveGraph, updateFlow, waitForExecution, type FlowSnapshot } from '../flows.ts';
 import { getHistoryEntry, listHistory } from '../history.ts';
-import { createExample, listExamples } from '../examples.ts';
+import { createExample, getExample, listExamples, renameExample } from '../examples.ts';
 import { importOpenApi } from '../openapi.ts';
 import { buildReport } from '../report.ts';
 import { createRequest, deleteRequest, getRequest, updateRequest } from '../requests.ts';
@@ -192,6 +192,17 @@ function lastFlowChange(db: Db, flowId: string): string | null {
 function recordFlow(db: Db, flowId: string, before: FlowSnapshot | null) {
   const after = flowSnapshot(db, flowId)!;
   recordChange(db, { rootId: flowRoot(db, after), entityType: 'flow', entityId: flowId, label: after.name, action: before ? 'update' : 'create', before, after });
+}
+
+/** What history recorded as sent, for entries older than the written request: values filled in, secrets already hidden. */
+function sentRequest(e: { method: string; url: string; request: { headers: Record<string, string>; body: string | null } }) {
+  const type = Object.entries(e.request.headers).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '';
+  return ExampleRequest.parse({
+    method: e.method,
+    url: e.url,
+    headers: Object.entries(e.request.headers).map(([key, value]) => ({ id: newId(8), key, value, enabled: true })),
+    body: e.request.body === null ? { mode: 'none' } : { mode: /json/i.test(type) ? 'json' : 'text', raw: e.request.body },
+  });
 }
 
 /** Paths that only pick values: a filter or expression could test a secret Claude may not read and reveal it bit by bit. */
@@ -559,7 +570,7 @@ export function createMcpServer(db: Db): McpServer {
   tool(
     'save_example',
     'edit',
-    'Keeps a response Postguy already has as a named example on its saved request. Give the historyId that send_request returned; the response is copied on the server, so it never passes through you. Secret values in it are replaced by their {{variables}} or ••••••.',
+    'Keeps a response Postguy already has as a named example on its saved request, with the request that produced it, including changes you sent it with. Give the historyId that send_request returned; it is copied on the server, so it never passes through you. Secret values are replaced by their {{variables}} or ••••••.',
     { historyId: z.string(), name: z.string().trim().min(1).max(200).describe('e.g. "200 – two lists" or "404 – unknown list"') },
     ({ historyId, name }) => {
       const entry = getHistoryEntry(db, historyId);
@@ -570,6 +581,7 @@ export function createMcpServer(db: Db): McpServer {
       if (entry.responseBody === null) throw new HttpError(400, 'Only text responses can be saved here; save a binary response from the app.', 'binary');
       if (entry.truncated) throw new HttpError(400, 'Postguy kept only part of this response in history, so it would make an incomplete example. Save it from the app after sending.', 'truncated');
       const saved = getRequest(db, entry.requestId);
+      const hidden = hiddenSecrets(db, null);
       const example = createExample(
         db,
         saved.id,
@@ -581,13 +593,34 @@ export function createMcpServer(db: Db): McpServer {
           contentType: entry.contentType,
           body: entry.responseBody,
           bodyEncoding: 'utf8',
-          request: ExampleRequest.parse({ method: saved.method, url: saved.url, params: saved.params, headers: saved.headers, body: saved.body }),
+          request: mask(entry.definition ?? sentRequest(entry), hidden),
         },
-        { environmentId: entry.environmentId, alsoHide: hiddenSecrets(db, null) },
+        { environmentId: entry.environmentId, alsoHide: hidden },
       );
       return { id: example.id, name: example.name, status: example.status, requestId: saved.id, request: saved.name };
     },
   );
+
+  tool(
+    'get_example',
+    'read',
+    'Shows a saved example: the request that produced it (as written, with {{variables}}) and its response. Use select to read only parts of a large JSON body. Secrets are masked.',
+    {
+      id: z.string(),
+      select: z.array(z.string().min(1)).min(1).max(20).optional().describe('JSONPath queries on the response body, without filters, e.g. ["$.data.answer"]'),
+    },
+    ({ id, select }) => {
+      select?.forEach(plainPath);
+      const e = getExample(db, id);
+      const body = e.bodyEncoding === 'base64' ? `(binary, ${e.contentType ?? 'unknown type'})` : select ? selectFrom(e.body, select) : clip(e.body);
+      return mask({ id: e.id, name: e.name, requestId: e.requestId, request: e.request, status: e.status, statusText: e.statusText, headers: e.headers, body }, hiddenSecrets(db, null));
+    },
+  );
+
+  tool('rename_example', 'edit', 'Renames a saved example.', { id: z.string(), name: z.string().trim().min(1).max(200) }, ({ id, name }) => {
+    const e = renameExample(db, id, name);
+    return { id: e.id, name: e.name };
+  });
 
   tool(
     'import_curl',

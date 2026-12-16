@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { requestHistory } from '../src/db/schema.ts';
 import { createHarness, TOKEN, type Harness } from './harness.ts';
 
 const BRIDGE = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'postguy-mcp.mjs');
@@ -190,6 +192,29 @@ describe('Claude (MCP) access', () => {
 
     const unsaved = (await tool('send_request', { url: `${h.mockUrl}/echo` })).value;
     expect((await tool('save_example', { historyId: unsaved.historyId, name: 'x' })).error).toMatch(/request that isn't saved/);
+  });
+
+  it('keeps the request each example came from, including changes sent with it, and reads and renames it', async () => {
+    await allow({ enabled: true, send: true, edit: true });
+    const ask = async (prompt: string) => (await tool('send_request', { requestId: ids.echo, method: 'POST', body: { mode: 'json', raw: JSON.stringify({ user_input: prompt, key: '{{apiKey}}' }) } })).value.historyId;
+    const first = (await tool('save_example', { historyId: await ask('Where am I?'), name: 'where' })).value;
+    const second = (await tool('save_example', { historyId: await ask('Navigate there'), name: 'navigate' })).value;
+
+    const read = (await tool('get_example', { id: second.id, select: ['$.body.user_input'] })).value;
+    expect(read.request).toMatchObject({ method: 'POST', url: '{{baseUrl}}/echo', body: { mode: 'json', raw: '{"user_input":"Navigate there","key":"{{apiKey}}"}' } });
+    expect(JSON.parse(read.body)).toEqual({ '$.body.user_input': ['Navigate there'] });
+    expect(JSON.stringify(read)).not.toContain(SECRET);
+    expect((await tool('get_example', { id: first.id })).value.request.body.raw).toContain('Where am I?');
+
+    expect((await tool('rename_example', { id: first.id, name: '200 – "Where am I?"' })).value).toEqual({ id: first.id, name: '200 – "Where am I?"' });
+    expect((await tool('get_request', { id: ids.echo })).value.examples.map((e: any) => e.name)).toEqual(['200 – "Where am I?"', 'navigate']);
+
+    const old = await ask('From before the update');
+    h.db.update(requestHistory).set({ definition: null }).where(eq(requestHistory.id, old)).run();
+    const fallback = (await tool('get_example', { id: (await tool('save_example', { historyId: old, name: 'old' })).value.id })).value;
+    expect(fallback.request).toMatchObject({ method: 'POST', url: `${h.mockUrl}/echo`, body: { mode: 'json' } });
+    expect(fallback.request.body.raw).toContain('From before the update');
+    expect(JSON.stringify(fallback)).not.toContain(SECRET);
   });
 
   it("refuses JSONPath filters in select and fromHistory, so they can't test a secret Claude may not read", async () => {
