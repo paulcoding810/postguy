@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { parseCurl, queryJsonPath, resolveTemplate, validateGraph } from '@postguy/core';
-import { FLOW_HANDLES, FlowGraphInput, HTTP_METHODS, looksLikeCredential, newId, RequestDefinition, type CollectionTreeNode, type FlowStep, type KeyValue } from '@postguy/shared';
+import { ExampleRequest, FLOW_HANDLES, FlowGraphInput, HTTP_METHODS, looksLikeCredential, newId, RequestDefinition, type CollectionTreeNode, type FlowStep, type KeyValue } from '@postguy/shared';
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../../db/client.ts';
@@ -13,6 +13,7 @@ import { buildContext } from '../context.ts';
 import { activateEnvironment, createEnvironment, listEnvironments } from '../environments.ts';
 import { createFlow, flowIsRunning, flowRoot, flowSnapshot, getExecution, getFlow, listFlows, runFlow, saveGraph, updateFlow, waitForExecution, type FlowSnapshot } from '../flows.ts';
 import { getHistoryEntry, listHistory } from '../history.ts';
+import { createExample, listExamples } from '../examples.ts';
 import { importOpenApi } from '../openapi.ts';
 import { buildReport } from '../report.ts';
 import { createRequest, deleteRequest, getRequest, updateRequest } from '../requests.ts';
@@ -355,9 +356,10 @@ export function createMcpServer(db: Db): McpServer {
     return flatten(getTree(db)).filter((r) => !q || `${r.folder} ${r.name} ${r.method} ${r.url}`.toLowerCase().includes(q));
   });
 
-  tool('get_request', 'read', 'Shows a saved request in full: URL, params, headers, auth, body and scripts. Secrets are masked.', { id: z.string() }, ({ id }) => {
+  tool('get_request', 'read', 'Shows a saved request in full: URL, params, headers, auth, body, scripts and the names of its saved examples. Secrets are masked.', { id: z.string() }, ({ id }) => {
     const r = getRequest(db, id);
-    return mask(r, hiddenSecrets(db, environmentFor(db)));
+    const examples = listExamples(db, id).map((e) => ({ id: e.id, name: e.name, status: e.status }));
+    return mask({ ...r, examples }, hiddenSecrets(db, environmentFor(db)));
   });
 
   tool('list_environments', 'read', 'Lists environments and which one is active. Variables are not included; use get_variables.', {}, () =>
@@ -553,6 +555,39 @@ export function createMcpServer(db: Db): McpServer {
     const r = updateRequest(db, id, changes.body ? { ...changes, body: approveFiles(db, changes.body as SavedBody) } : changes);
     return mask(r, hiddenSecrets(db, env));
   });
+
+  tool(
+    'save_example',
+    'edit',
+    'Keeps a response Postguy already has as a named example on its saved request. Give the historyId that send_request returned; the response is copied on the server, so it never passes through you. Secret values in it are replaced by their {{variables}} or ••••••.',
+    { historyId: z.string(), name: z.string().trim().min(1).max(200).describe('e.g. "200 – two lists" or "404 – unknown list"') },
+    ({ historyId, name }) => {
+      const entry = getHistoryEntry(db, historyId);
+      if (!entry.requestId) throw new HttpError(400, "That response came from a request that isn't saved. Save the request, send it again, then save the example.", 'not_saved');
+      const owner = listEnvironments(db).find((e) => e.id === entry.environmentId);
+      if (owner?.mcpBlocked) throw new HttpError(403, `That response belongs to "${owner.name}", which is not available to Claude.`, 'mcp_environment_blocked');
+      if (entry.status === null) throw new HttpError(400, 'That send got no response, so there is nothing to keep.', 'no_response');
+      if (entry.responseBody === null) throw new HttpError(400, 'Only text responses can be saved here; save a binary response from the app.', 'binary');
+      if (entry.truncated) throw new HttpError(400, 'Postguy kept only part of this response in history, so it would make an incomplete example. Save it from the app after sending.', 'truncated');
+      const saved = getRequest(db, entry.requestId);
+      const example = createExample(
+        db,
+        saved.id,
+        {
+          name,
+          status: entry.status,
+          statusText: entry.statusText,
+          headers: entry.responseHeaders,
+          contentType: entry.contentType,
+          body: entry.responseBody,
+          bodyEncoding: 'utf8',
+          request: ExampleRequest.parse({ method: saved.method, url: saved.url, params: saved.params, headers: saved.headers, body: saved.body }),
+        },
+        { environmentId: entry.environmentId, alsoHide: hiddenSecrets(db, null) },
+      );
+      return { id: example.id, name: example.name, status: example.status, requestId: saved.id, request: saved.name };
+    },
+  );
 
   tool(
     'import_curl',

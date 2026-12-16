@@ -1,5 +1,5 @@
 import { asc, eq, max } from 'drizzle-orm';
-import { resolveTemplate } from '@postguy/core';
+import { redactText, resolveTemplate } from '@postguy/core';
 import { CreateExampleInput, newId, type ExampleSummary, type ResponseExample } from '@postguy/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/client.ts';
@@ -11,9 +11,9 @@ import { getRequest } from './requests.ts';
 const MIN_SECRET_LENGTH = 4;
 
 /** Secret variable values in scope for a request, longest first, with the names that hold them. */
-function secretsFor(db: Db, requestId: string): [string, string][] {
+function secretsFor(db: Db, requestId: string, environmentId?: string | null): [string, string][] {
   const saved = getRequest(db, requestId);
-  const { ctx } = buildContext(db, { collectionId: saved.collectionId, requestId });
+  const { ctx } = buildContext(db, { collectionId: saved.collectionId, requestId, environmentId });
   const out: [string, string][] = [];
   for (const [key, v] of ctx.variables) {
     if (!v.secret) continue;
@@ -47,8 +47,14 @@ export function getExample(db: Db, id: string): ResponseExample {
   return row;
 }
 
-export function createExample(db: Db, requestId: string, input: z.output<typeof CreateExampleInput>, opts: { id?: string; mask?: boolean } = {}): ResponseExample {
-  const secrets = opts.mask === false ? [] : secretsFor(db, requestId);
+export function createExample(
+  db: Db,
+  requestId: string,
+  input: z.output<typeof CreateExampleInput>,
+  opts: { id?: string; mask?: boolean; environmentId?: string | null; alsoHide?: string[] } = {},
+): ResponseExample {
+  const named = opts.mask === false ? [] : secretsFor(db, requestId, opts.environmentId);
+  const hide = (text: string) => (opts.alsoHide?.length ? redactText(maskSecrets(text, named), opts.alsoHide) : maskSecrets(text, named));
   const next = (db.select({ m: max(responseExamples.sortOrder) }).from(responseExamples).where(eq(responseExamples.requestId, requestId)).get()?.m ?? -1) + 1;
   const id = opts.id ?? newId();
   db.insert(responseExamples)
@@ -58,9 +64,9 @@ export function createExample(db: Db, requestId: string, input: z.output<typeof 
       name: input.name,
       status: input.status,
       statusText: input.statusText,
-      headers: Object.fromEntries(Object.entries(input.headers).map(([k, v]) => [k, maskSecrets(v, secrets)])),
+      headers: Object.fromEntries(Object.entries(input.headers).map(([k, v]) => [k, hide(v)])),
       contentType: input.contentType,
-      body: input.bodyEncoding === 'utf8' ? maskSecrets(input.body, secrets) : input.body,
+      body: input.bodyEncoding === 'utf8' ? hide(input.body) : input.body,
       bodyEncoding: input.bodyEncoding,
       request: input.request,
       sortOrder: next,

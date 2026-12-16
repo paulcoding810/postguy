@@ -170,6 +170,28 @@ describe('Claude (MCP) access', () => {
     expect((await tool('send_request', { requestId: ids.echo, variables: { baseUrl: other } })).value.error.code).toBe('MCP_SECRET_HOST_BLOCKED');
   });
 
+  it('saves a response as an example from its history entry, with secrets replaced, and lists it in get_request', async () => {
+    await allow({ enabled: true, send: true });
+    const sent = (await tool('send_request', { requestId: ids.echo })).value;
+    expect((await tool('save_example', { historyId: sent.historyId, name: '200 – echo' })).error).toMatch(/does not allow Claude to change/);
+    await allow({ enabled: true, send: true, edit: true });
+
+    const example = (await tool('save_example', { historyId: sent.historyId, name: '200 – echo' })).value;
+    expect(example).toMatchObject({ name: '200 – echo', status: 200, requestId: ids.echo, request: 'Echo' });
+    const stored = (await h.call('GET', `/examples/${example.id}`)).body;
+    expect(stored.body).not.toContain(SECRET);
+    expect(stored.body).toContain('"x-api-key":"{{apiKey}}"');
+    expect(stored.request).toMatchObject({ method: 'GET', url: '{{baseUrl}}/echo' });
+    expect((await tool('get_request', { id: ids.echo })).value.examples).toEqual([{ id: example.id, name: '200 – echo', status: 200 }]);
+
+    await h.call('PUT', `/variables/environment/${ids.env}`, { variables: [{ key: 'apiKey', value: 'a-newer-secret', isSecret: true }] });
+    const older = (await h.call('GET', `/examples/${(await tool('save_example', { historyId: sent.historyId, name: 'again' })).value.id}`)).body;
+    expect(older.body).not.toContain(SECRET);
+
+    const unsaved = (await tool('send_request', { url: `${h.mockUrl}/echo` })).value;
+    expect((await tool('save_example', { historyId: unsaved.historyId, name: 'x' })).error).toMatch(/request that isn't saved/);
+  });
+
   it("refuses JSONPath filters in select and fromHistory, so they can't test a secret Claude may not read", async () => {
     await allow({ enabled: true, send: true });
     const history = (await tool('send_request', { requestId: ids.echo })).value.historyId;
