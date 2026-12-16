@@ -26,6 +26,7 @@ import {
   type ScriptRun,
   type Scripts,
   type EmptyAuthWarning,
+  type ExampleRequest,
   type SendResult,
 } from '@postguy/shared';
 import type { z } from 'zod';
@@ -199,6 +200,11 @@ function parseBody(text: string, contentType: string | null): unknown {
     }
   }
   return text;
+}
+
+/** A request as written, templates unfilled: what an example keeps of the request that produced it. */
+function writtenRequest(r: RequestDefinition): ExampleRequest {
+  return { method: r.method, url: r.url, params: r.params, headers: r.headers, body: r.body };
 }
 
 export async function send(db: Db, input: z.output<typeof SendInput>, opts: SendOptions = {}): Promise<SendResult> {
@@ -405,6 +411,7 @@ export async function send(db: Db, input: z.output<typeof SendInput>, opts: Send
         headers: redactedRequest.headers,
         body: resolution.request.body.content === null ? null : redactText(truncate(resolution.request.body.content), secrets),
       },
+      definition: (input.request.body.raw?.length ?? 0) > HISTORY_BODY_LIMIT ? null : writtenRequest(input.request),
       status: raw.status,
       statusText: raw.statusText,
       responseHeaders: redactHeaders(raw.headers, secrets, ['set-cookie']),

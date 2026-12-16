@@ -1,0 +1,1 @@
+ALTER TABLE `request_history` ADD `definition_json` text;

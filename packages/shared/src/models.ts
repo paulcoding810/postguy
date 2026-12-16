@@ -281,6 +281,8 @@ export interface HistoryEntry {
   method: string;
   url: string;
   request: { headers: Record<string, string>; body: string | null };
+  /** The request as written when it was sent, with templates unfilled; null for older entries. */
+  definition: ExampleRequest | null;
   status: number | null;
   statusText: string | null;
   responseHeaders: Record<string, string>;

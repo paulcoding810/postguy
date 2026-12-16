@@ -119,6 +119,8 @@ export const requestHistory = sqliteTable(
     method: text('method').notNull(),
     url: text('url').notNull(),
     request: json<{ headers: Record<string, string>; body: string | null }>('request_json').notNull(),
+    /** The saved request's definition as sent, templates unfilled, so an example can keep the request that produced it. */
+    definition: json<ExampleRequest>('definition_json'),
     status: integer('status'),
     statusText: text('status_text'),
     responseHeaders: json<Record<string, string>>('response_headers_json').notNull().default({}),
