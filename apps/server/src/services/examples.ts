@@ -3,10 +3,11 @@ import { redactText, resolveTemplate } from '@postguy/core';
 import { CreateExampleInput, newId, type ExampleSummary, type ResponseExample } from '@postguy/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/client.ts';
-import { responseExamples } from '../db/schema.ts';
+import { requests, responseExamples } from '../db/schema.ts';
 import { notFound } from '../lib/errors.ts';
 import { buildContext } from './context.ts';
 import { getRequest } from './requests.ts';
+import { recordChange, rootIdOf } from './changelog.ts';
 
 const MIN_SECRET_LENGTH = 4;
 
@@ -82,7 +83,9 @@ export function renameExample(db: Db, id: string, name: string): ResponseExample
 }
 
 export function deleteExample(db: Db, id: string): void {
-  getExample(db, id);
+  const example = getExample(db, id);
+  const owner = db.select({ collectionId: requests.collectionId }).from(requests).where(eq(requests.id, example.requestId)).get();
+  if (owner) recordChange(db, { rootId: rootIdOf(db, owner.collectionId), entityType: 'example', entityId: id, label: example.name, action: 'delete', before: example, after: null });
   db.delete(responseExamples).where(eq(responseExamples.id, id)).run();
 }
 

@@ -1,8 +1,8 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import { redactAuth } from '@postguy/core';
-import type { Auth, ChangeEntry, RequestDefinition } from '@postguy/shared';
+import type { Auth, ChangeEntry, RequestDefinition, ResponseExample } from '@postguy/shared';
 import type { Db } from '../db/client.ts';
-import { changeLog, collections, environments, flows, flowSteps, requests } from '../db/schema.ts';
+import { changeLog, collections, environments, flows, flowSteps, requests, responseExamples } from '../db/schema.ts';
 import { HttpError, notFound } from '../lib/errors.ts';
 import {
   collectionSnapshot,
@@ -18,7 +18,7 @@ import { createCollection, updateCollection } from './collections.ts';
 import { createRequest, updateRequest } from './requests.ts';
 import { flowIsRunning, flowRoot, flowSnapshot, saveGraph, updateFlow, type FlowSnapshot } from './flows.ts';
 import { activateEnvironment } from './environments.ts';
-import { copyExamples, examplesOf } from './examples.ts';
+import { copyExamples, createExample, examplesOf } from './examples.ts';
 import { replaceVariables } from './variables.ts';
 
 const MASK = '••••••';
@@ -147,6 +147,13 @@ export function restoreChange(db: Db, id: string): { message: string } {
     if (!env) throw new HttpError(409, `The environment "${change.label}" no longer exists.`, 'gone');
     replaceVariables(db, env.kind === 'global' ? 'global' : 'environment', change.entityId, before as CollectionSnapshot['variables']);
     return { message: `Restored the earlier variables of "${change.label}".` };
+  }
+  if (change.entityType === 'example') {
+    const snap = before as ResponseExample;
+    if (db.select({ id: responseExamples.id }).from(responseExamples).where(eq(responseExamples.id, snap.id)).get()) return { message: `The example “${snap.name}” is already there.` };
+    if (!exists(db, requests, snap.requestId)) throw new HttpError(409, `The request the example “${snap.name}” belonged to was deleted; bring that request back first.`, 'parent_missing');
+    withSource('restore', () => createExample(db, snap.requestId, snap, { id: snap.id, mask: false }));
+    return { message: `Brought back the example “${snap.name}”.` };
   }
   if (change.entityType === 'flow') {
     const snap = before as FlowSnapshot;

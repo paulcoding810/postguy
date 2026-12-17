@@ -13,7 +13,7 @@ import { buildContext } from '../context.ts';
 import { activateEnvironment, createEnvironment, listEnvironments } from '../environments.ts';
 import { createFlow, flowIsRunning, flowRoot, flowSnapshot, getExecution, getFlow, listFlows, runFlow, saveGraph, updateFlow, waitForExecution, type FlowSnapshot } from '../flows.ts';
 import { getHistoryEntry, listHistory } from '../history.ts';
-import { createExample, getExample, listExamples, renameExample } from '../examples.ts';
+import { createExample, deleteExample, getExample, listExamples, renameExample } from '../examples.ts';
 import { importOpenApi } from '../openapi.ts';
 import { buildReport } from '../report.ts';
 import { createRequest, deleteRequest, getRequest, updateRequest } from '../requests.ts';
@@ -616,6 +616,14 @@ export function createMcpServer(db: Db): McpServer {
       return mask({ id: e.id, name: e.name, requestId: e.requestId, request: e.request, status: e.status, statusText: e.statusText, headers: e.headers, body }, hiddenSecrets(db, null));
     },
   );
+
+  tool('delete_example', 'delete', 'Deletes one saved example. It can be brought back with restore_change and the returned changeId.', { id: z.string() }, ({ id }) => {
+    const e = getExample(db, id);
+    deleteExample(db, id);
+    const changeId =
+      db.select({ id: changeLog.id }).from(changeLog).where(and(eq(changeLog.entityId, id), eq(changeLog.entityType, 'example'), eq(changeLog.action, 'delete'))).orderBy(desc(changeLog.updatedAt)).get()?.id ?? null;
+    return { deleted: e.name, requestId: e.requestId, changeId, undo: 'The user can bring it back from Change history or Activity, or call restore_change.' };
+  });
 
   tool('rename_example', 'edit', 'Renames a saved example.', { id: z.string(), name: z.string().trim().min(1).max(200) }, ({ id, name }) => {
     const e = renameExample(db, id, name);

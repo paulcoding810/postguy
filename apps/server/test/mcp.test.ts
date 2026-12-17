@@ -217,6 +217,29 @@ describe('Claude (MCP) access', () => {
     expect(JSON.stringify(fallback)).not.toContain(SECRET);
   });
 
+  it('deletes an example only with the Delete permission, and brings it back with restore_change', async () => {
+    await allow({ enabled: true, send: true, edit: true });
+    const sent = (await tool('send_request', { requestId: ids.echo, method: 'POST', body: { mode: 'json', raw: '{"q":"old"}' } })).value.historyId;
+    const example = (await tool('save_example', { historyId: sent, name: 'OLD (delete) – old' })).value;
+    expect((await tool('delete_example', { id: example.id })).error).toMatch(/does not allow Claude to delete/);
+
+    await allow({ enabled: true, send: true, edit: true, delete: true });
+    const deleted = (await tool('delete_example', { id: example.id })).value;
+    expect(deleted).toMatchObject({ deleted: 'OLD (delete) – old', requestId: ids.echo });
+    expect((await h.call('GET', `/examples/${example.id}`)).status).toBe(404);
+    const [entry] = (await h.call('GET', '/activity?who=claude&kinds=change')).body.items;
+    expect(entry.change).toMatchObject({ id: deleted.changeId, entityType: 'example', action: 'delete', label: 'OLD (delete) – old', restorable: true });
+
+    expect((await tool('restore_change', { changeId: deleted.changeId })).value.message).toBe('Brought back the example “OLD (delete) – old”.');
+    const back = (await tool('get_example', { id: example.id })).value;
+    expect(back).toMatchObject({ name: 'OLD (delete) – old', request: { body: { raw: '{"q":"old"}' } } });
+
+    await h.call('DELETE', `/examples/${example.id}`);
+    const byUser = (await h.call('GET', '/activity?kinds=change')).body.items.find((i: any) => i.change.entityType === 'example' && i.change.source !== 'mcp');
+    await h.call('DELETE', `/requests/${ids.echo}`);
+    expect((await tool('restore_change', { changeId: byUser.change.id })).error).toMatch(/bring that request back first/);
+  });
+
   it("refuses JSONPath filters in select and fromHistory, so they can't test a secret Claude may not read", async () => {
     await allow({ enabled: true, send: true });
     const history = (await tool('send_request', { requestId: ids.echo })).value.historyId;

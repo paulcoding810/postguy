@@ -19,6 +19,7 @@ Each collection also keeps its own history of edits to its requests, folders, sc
 - Right-click a collection and choose **Change history**, or **Show history** on a folder or request.
 - Each entry shows a before/after diff. **Restore previous version** undoes it, and a restore can itself be undone.
 - Deleted requests and folders come back with **Bring back**, with their scripts, variables, [examples](/guide/examples) and their place in flows.
+- A deleted [example](/guide/examples) comes back the same way, as long as its request is still there.
 - Deleted collections are listed under **Recently deleted** at the bottom of the Collections sidebar.
 
 Quick successive edits merge into one entry. Reordering and values set by scripts are not recorded. Each collection keeps its latest 200 entries, for up to 90 days. Secret values are masked in the history view.

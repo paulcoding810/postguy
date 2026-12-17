@@ -255,14 +255,14 @@ function ItemRow({
 }
 
 function kindWord(c: ChangeEntry): string {
-  return c.entityType === 'request' ? 'request' : c.entityType === 'flow' ? 'flow' : 'folder';
+  return c.entityType === 'request' ? 'request' : c.entityType === 'flow' ? 'flow' : c.entityType === 'example' ? 'example' : 'folder';
 }
 
 function BatchRow({ items, onOpen }: { items: Extract<ActivityItem, { kind: 'change' }>[]; onOpen: (c: { change: ChangeEntry; collection: string | null }) => void }) {
   const [open, setOpen] = React.useState(false);
   const first = items[0]!.change;
   const verb = isMove(first) ? 'Moved' : first.action === 'create' ? 'Created' : first.action === 'delete' ? 'Deleted' : 'Changed';
-  const noun = first.entityType === 'request' ? 'requests' : first.entityType === 'collection' ? 'folders' : first.entityType === 'flow' ? 'flows' : 'items';
+  const noun = first.entityType === 'request' ? 'requests' : first.entityType === 'collection' ? 'folders' : first.entityType === 'flow' ? 'flows' : first.entityType === 'example' ? 'examples' : 'items';
   return (
     <div>
       <button type="button" onClick={() => setOpen((o) => !o)} className="flex h-7 w-full items-center gap-2 px-3 text-left text-[12px] hover:bg-accent" aria-expanded={open}>

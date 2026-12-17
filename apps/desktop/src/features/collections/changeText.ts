@@ -48,6 +48,17 @@ export function changeText(entry: ChangeEntry, side: 'before' | 'after'): string
   if (entry.entityType === 'variables' || entry.entityType === 'environment') return variables(snap as Obj[]).join('\n') || '(no variables)';
   if (entry.entityType === 'active-environment') return `Active environment: ${(snap as Obj).name}`;
   if (entry.entityType === 'flow') return flowText(snap);
+  if (entry.entityType === 'example') {
+    const r = (snap.request ?? {}) as Obj;
+    const body = String(snap.body ?? '');
+    return [
+      `Name: ${snap.name}`,
+      `Status: ${[snap.status, snap.statusText].filter(Boolean).join(' ') || 'none'}`,
+      `Request: ${r.method ?? ''} ${r.url ?? ''}`.trimEnd(),
+      ...(r.body?.raw ? ['Request body:', ...String(r.body.raw).split('\n').map((l: string) => `  ${l}`)] : []),
+      ...(snap.bodyEncoding === 'base64' ? ['Response body: (binary)'] : ['Response body:', ...body.slice(0, 4000).split('\n').map((l: string) => `  ${l}`)]),
+    ].join('\n');
+  }
   if (entry.entityType === 'request') {
     const r = snap.request as Obj;
     const body = r.body as Obj | undefined;

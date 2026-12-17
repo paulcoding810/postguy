@@ -26,7 +26,7 @@ const SOURCE: Record<ChangeEntry['source'], { label: string; tone: string }> = {
   import: { label: 'Import', tone: 'bg-muted text-muted-foreground' },
 };
 
-const KIND: Record<ChangeEntry['entityType'], string> = { request: 'request', collection: 'folder', variables: 'variables of', environment: 'variables of', 'active-environment': 'environment', flow: 'flow' };
+const KIND: Record<ChangeEntry['entityType'], string> = { request: 'request', collection: 'folder', variables: 'variables of', environment: 'variables of', 'active-environment': 'environment', flow: 'flow', example: 'example' };
 
 export function summary(c: ChangeEntry): string {
   if (c.entityType === 'variables' || c.entityType === 'environment') return `Changed variables of “${c.label}”`;
